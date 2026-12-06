@@ -1,0 +1,164 @@
+{
+  "name": "PEGASO - Encolar IA v0.6",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Cola IA v0.5 · 1 · Encolar por prioridad v1\n\nCada 5 minutos: (1) guarda en priority_assessment la evaluación v1 de los episodios cuyo resultado cambió (cuenta **pegaso_priority**); (2) encola un trabajo por evaluación vigente P2, P3 o P4 sin disposición actividad_autorizada (cuenta pegaso_app). Un pendiente anterior del mismo episodio pasa a superseded (no se borra).\n\nLa prioridad la deciden las reglas v1; la IA solo la explica. Diseño aprobado por Leonardo (docs/fase4/ia-diagnostico-y-diseno.md). SQL versionado en n8n/workflows/ia-v05/.",
+        "height": 260,
+        "width": 900
+      },
+      "name": "Guía",
+      "id": "4c4ac154-38a4-5e37-8854-88216e54dca3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "name": "Prueba manual",
+      "id": "53d8274f-f904-55b2-a46e-f7fecb9a81c7",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        320
+      ],
+      "notesInFlow": true,
+      "notes": "Ejecuta lo mismo que la programación (guarda y encola de verdad)."
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "name": "Programación",
+      "id": "24fc59da-aafe-572c-8637-dfe3b42e5242",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        520
+      ],
+      "notesInFlow": true,
+      "notes": "Cada 5 minutos, solo con el workflow publicado."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- =====================================================================\n-- Guardar en priority_assessment el resultado v1 de los episodios cuyo\n-- resultado cambió (o que aún no tienen ninguna evaluación guardada).\n-- \"Cambió\" = otra prioridad, otro estado, otra disposición u otro conjunto\n-- de reglas aplicadas. Un evento nuevo que no cambia nada de eso no añade\n-- fila (la huella de la evidencia se guarda, pero no dispara por sí sola).\n-- Versión para n8n (nodo Postgres con la cuenta pegaso_priority): $1 = quién evalúa.\n-- =====================================================================\nWITH cur AS (\n    SELECT e.*,\n           (SELECT string_agg(DISTINCT r->>'rule', ',' ORDER BY r->>'rule') FROM jsonb_array_elements(e.reasons) r) AS rule_set\n    FROM public.priority_v1_episode e\n), prev AS (\n    SELECT c.*,\n           (SELECT string_agg(DISTINCT r->>'rule', ',' ORDER BY r->>'rule') FROM jsonb_array_elements(c.reasons) r) AS rule_set\n    FROM public.priority_current_v1 c\n), ins AS (\n    INSERT INTO public.priority_assessment\n        (incident_id, policy_version, priority, evaluation_status, disposition, reasons, evidence_fingerprint, assessed_by)\n    SELECT cur.incident_id, 'v1', cur.priority, cur.evaluation_status, cur.disposition, cur.reasons, cur.evidence_fingerprint, $1\n    FROM cur\n    LEFT JOIN prev ON prev.incident_id = cur.incident_id\n    WHERE prev.incident_id IS NULL\n       OR prev.priority IS DISTINCT FROM cur.priority\n       OR prev.evaluation_status IS DISTINCT FROM cur.evaluation_status\n       OR prev.disposition IS DISTINCT FROM cur.disposition\n       OR prev.rule_set IS DISTINCT FROM cur.rule_set\n    RETURNING incident_id, priority\n)\nSELECT 'snapshot_v1|insertadas=' || count(*) || '|' || coalesce(string_agg(DISTINCT priority, ',' ORDER BY priority), '-') FROM ins;\n",
+        "options": {
+          "queryReplacement": "={{ ['n8n: PEGASO - Encolar IA v0.6'] }}"
+        }
+      },
+      "name": "Guardar prioridad v1",
+      "id": "fcf2b9ee-5324-503f-9e77-b7c5bdf8f3d7",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        280,
+        420
+      ],
+      "notesInFlow": true,
+      "notes": "Credencial de la cuenta pegaso_priority (solo lectura + INSERT en priority_assessment). Añade fila solo si cambia la prioridad, el estado, la disposición o las reglas."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- PEGASO - Encolar IA v0.6 - \"Encolar por prioridad v1\" (cuenta pegaso_app)\n-- Aprobado por Leonardo el 2026-10-16 (docs/fase4/ia-diagnostico-y-diseno.md).\n-- 2026-10-27 (docs/fase5/ia-prioridades-bajas-diseno.md): se amplía a P1 y P0 para darles también\n-- explicación de IA. El carril alto (P2, P3, P4) va a Groq en \"Analizar\"; el carril bajo (P1, P0) va\n-- directo al modelo local (Ollama), sin gastar el cupo de la nube. El carril bajo se limita a 20 por\n-- ejecución y SOLO a los evaluados en los últimos 7 días, para no moler el histórico acumulado.\n--   * P2–P4 (sin límite de fecha) y P1/P0 recientes (7 días), sin disposición actividad_autorizada.\n--   * Un trabajo por evaluación de prioridad (priority_assessment): un evento nuevo que no cambia la\n--     evaluación no genera trabajo. Un pendiente anterior del mismo episodio pasa a superseded.\n--   * El contexto lleva la prioridad decidida por las reglas (con su descripción del catálogo), el contexto\n--     operativo leído de la base y la evidencia con recuentos explícitos (nada se descarta en silencio).\n-- Parámetro $1: máximo del carril alto (P2–P4) por ejecución (texto; por defecto 50). El carril bajo\n-- (P1/P0) está acotado a 20 por ejecución. La prioridad la deciden las reglas; aquí solo se encola.\n-- 2026-11-01 (docs/fase5/razonamiento-casos-diseno.md): el contexto incluye hasta 3 casos pasados con\n--   decisión del analista parecidos (CBR). context_version pegaso-ai-0.6; las recuperaciones se registran\n--   en ai_case_retrievals. Si ningún caso supera el umbral, similar_cases va vacío y el flujo sigue igual.\nWITH cand AS (\n    SELECT assessment_id, incident_id, priority, evaluation_status, disposition, reasons, assessed_at, lvl\n    FROM (\n        SELECT c.id AS assessment_id, c.incident_id, c.priority, c.evaluation_status, c.disposition, c.reasons, c.assessed_at,\n               CASE c.priority WHEN 'P4' THEN 4 WHEN 'P3' THEN 3 WHEN 'P2' THEN 2 WHEN 'P1' THEN 1 WHEN 'P0' THEN 0 END AS lvl,\n               CASE WHEN c.priority IN ('P2', 'P3', 'P4') THEN 'alta' ELSE 'baja' END AS carril,\n               row_number() OVER (\n                   PARTITION BY CASE WHEN c.priority IN ('P2', 'P3', 'P4') THEN 'alta' ELSE 'baja' END\n                   ORDER BY CASE c.priority WHEN 'P4' THEN 4 WHEN 'P3' THEN 3 WHEN 'P2' THEN 2 WHEN 'P1' THEN 1 WHEN 'P0' THEN 0 END DESC,\n                            c.assessed_at, c.id) AS rn\n        FROM public.priority_current_v1 c\n        WHERE c.priority IN ('P0', 'P1', 'P2', 'P3', 'P4')\n          AND c.disposition = 'ninguna'\n          -- el carril bajo (P1/P0) solo los recientes: evita moler miles de anomalías viejas de baja prioridad\n          AND (c.priority IN ('P2', 'P3', 'P4') OR c.assessed_at > now() - interval '7 days')\n          AND NOT EXISTS (SELECT 1 FROM public.pegaso_ai_jobs j\n                          WHERE j.priority_assessment_id = c.id AND j.analysis_version = 'correlated-ai-0.5')\n    ) z\n    WHERE (carril = 'alta' AND rn <= least(greatest(coalesce(NULLIF(regexp_replace($1, '[^0-9]', '', 'g'), '')::int, 50), 1), 200))\n       OR (carril = 'baja' AND rn <= 20)\n), cases AS (\n    -- CBR (2026-11-01): hasta 3 casos pasados con decisión del analista parecidos a cada candidato.\n    SELECT c.incident_id, s.case_incident_id, s.score, s.matched_attributes,\n           s.priority AS case_priority, s.conclusion, s.conclusion_text, s.ai_correction,\n           s.action_taken, s.action_detail, s.summary AS case_summary\n    FROM cand c\n    CROSS JOIN LATERAL public.pegaso_case_similarity_v1(c.incident_id, 3, 0.35) s\n), ev AS (\n    SELECT e.*, se.source_product, se.detection_signature, host(se.src_ip) AS src_ip, host(se.dst_ip) AS dst_ip, se.dst_port,\n           se.extensions #>> '{behavioral,anomaly_score}' AS anomaly_score,\n           row_number() OVER (PARTITION BY e.incident_id ORDER BY e.level_num DESC NULLS FIRST, e.event_time DESC, e.security_event_id) AS rn,\n           count(*) OVER (PARTITION BY e.incident_id) AS total\n    FROM public.priority_v1_evidence e\n    JOIN public.security_events se ON se.id = e.security_event_id\n    WHERE e.incident_id IN (SELECT incident_id FROM cand)\n), ctxev AS (\n    SELECT ie.incident_id, se.id AS security_event_id, se.source_product, se.detection_signature, se.event_time,\n           host(se.dst_ip) AS dst_ip, se.dst_port, ie.relation_type, ie.association_basis, ie.link_class,\n           row_number() OVER (PARTITION BY ie.incident_id ORDER BY se.event_time DESC, se.id) AS rn,\n           count(*) OVER (PARTITION BY ie.incident_id) AS total\n    FROM public.incident_events ie\n    JOIN public.security_events se ON se.id = ie.security_event_id\n    WHERE ie.incident_id IN (SELECT incident_id FROM cand)\n      AND NOT (se.route = 'candidate'\n               AND coalesce(ie.evidence_role, CASE WHEN ie.relation_type = 'candidate' THEN 'base' ELSE 'context' END) = 'base')\n), ctx AS (\n    SELECT c.*,\n        jsonb_build_object(\n            'context_version', 'pegaso-ai-0.6',\n            'episode', jsonb_build_object(\n                'incident_id', c.incident_id,\n                'src_ip', host(i.primary_src_ip),\n                'first_seen_ecuador', to_char(i.first_seen AT TIME ZONE INTERVAL '-05:00', 'YYYY-MM-DD HH24:MI:SS') || ' -05',\n                'last_seen_ecuador', to_char(i.last_seen AT TIME ZONE INTERVAL '-05:00', 'YYYY-MM-DD HH24:MI:SS') || ' -05'),\n            'priority', jsonb_build_object(\n                'policy_version', 'v1',\n                'assessment_id', c.assessment_id,\n                'priority', c.priority,\n                'level_meaning', CASE c.priority\n                    WHEN 'P0' THEN 'P0: informativo o sin evidencia accionable.'\n                    WHEN 'P1' THEN 'P1: señal débil (anomalía de comportamiento o solo reputación); ordena, no confirma.'\n                    WHEN 'P2' THEN 'P2: actividad sospechosa que requiere investigación.'\n                    WHEN 'P3' THEN 'P3: evidencia específica y creíble de actividad maliciosa.'\n                    WHEN 'P4' THEN 'P4: evidencia sólida de actividad maliciosa con alto impacto potencial.'\n                END || ' No equivale a incidente confirmado.',\n                'evaluation_status', c.evaluation_status,\n                'disposition', c.disposition,\n                'rules', coalesce((SELECT jsonb_agg(jsonb_build_object('rule', r->>'rule', 'level', coalesce(r->>'level', pr.outcome_level),\n                                                                       'description', pr.description)\n                                                    ORDER BY CASE coalesce(r->>'level', pr.outcome_level) WHEN 'P4' THEN 0 WHEN 'P3' THEN 1 WHEN 'P2' THEN 2\n                                                             WHEN 'P1' THEN 3 WHEN 'P0' THEN 4 ELSE 5 END, r->>'rule')\n                                   FROM jsonb_array_elements(c.reasons) r\n                                   LEFT JOIN public.priority_policy_rules pr ON pr.policy_version = 'v1' AND pr.rule_id = r->>'rule'), '[]'::jsonb),\n                'note', 'Prioridad calculada por reglas deterministas versionadas. Explícala con estas reglas; no la cambies ni añadas razones.'),\n            'operational_context', jsonb_build_object(\n                'dataset_label', l.dataset_label,\n                'label_reason', l.label_reason,\n                'last_analyst_conclusion', lc.classification,\n                'last_analyst_conclusion_text', lc.conclusion,\n                'asset_criticality', coalesce(a.criticality, 'desconocida'),\n                'asset_hostname', a.hostname),\n            'evidence_summary', jsonb_build_object(\n                'base_total', coalesce((SELECT max(total) FROM ev WHERE ev.incident_id = c.incident_id), 0),\n                'base_included', (SELECT count(*) FROM ev WHERE ev.incident_id = c.incident_id AND ev.rn <= 30),\n                'context_total', coalesce((SELECT max(total) FROM ctxev x WHERE x.incident_id = c.incident_id), 0),\n                'context_included', (SELECT count(*) FROM ctxev x WHERE x.incident_id = c.incident_id AND x.rn <= 15),\n                'note', 'Si *_included es menor que *_total, se incluyen las evidencias de mayor nivel y más recientes; el resto existe y no se muestra.'),\n            'evidence', coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(\n                    'event_id', ev.security_event_id::text,\n                    'source', ev.source_product,\n                    'family', ev.family,\n                    'rule', ev.rule_id,\n                    'level', coalesce(ev.level, 'INDETERMINADO'),\n                    'time_ecuador', to_char(ev.event_time AT TIME ZONE INTERVAL '-05:00', 'YYYY-MM-DD HH24:MI:SS') || ' -05',\n                    'src_ip', ev.src_ip, 'dst_ip', ev.dst_ip, 'dst_port', ev.dst_port,\n                    'signature', ev.detection_signature,\n                    'outcome', ev.outcome,\n                    'firewall_action', ev.detail->>'action',\n                    'ti_listed_providers', ev.detail->'listed_providers',\n                    'anomaly_score', ev.anomaly_score,\n                    'episode_dataset_label', l.dataset_label))\n                  ORDER BY ev.rn)\n               FROM ev WHERE ev.incident_id = c.incident_id AND ev.rn <= 30), '[]'::jsonb),\n            'context_evidence', coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(\n                    'event_id', x.security_event_id::text,\n                    'source', x.source_product,\n                    'relation', coalesce(x.association_basis, x.relation_type),\n                    'link_class', x.link_class,\n                    'time_ecuador', to_char(x.event_time AT TIME ZONE INTERVAL '-05:00', 'YYYY-MM-DD HH24:MI:SS') || ' -05',\n                    'dst_ip', x.dst_ip, 'dst_port', x.dst_port,\n                    'signature', x.detection_signature,\n                    'episode_dataset_label', l.dataset_label))\n                  ORDER BY x.rn)\n               FROM ctxev x WHERE x.incident_id = c.incident_id AND x.rn <= 15), '[]'::jsonb),\n            'similar_cases', coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(\n                    'case_incident_id', k.case_incident_id,\n                    'score', k.score,\n                    'matched_attributes', k.matched_attributes,\n                    'priority', k.case_priority,\n                    'conclusion', k.conclusion,\n                    'conclusion_text', k.conclusion_text,\n                    'ai_correction', k.ai_correction,\n                    'action_taken', k.action_taken,\n                    'action_detail', k.action_detail,\n                    'summary', k.case_summary))\n                  ORDER BY k.score DESC)\n               FROM cases k WHERE k.incident_id = c.incident_id), '[]'::jsonb)\n        ) AS context\n    FROM cand c\n    JOIN public.incidents i ON i.id = c.incident_id\n    LEFT JOIN public.incident_dataset_labels l ON l.incident_id = c.incident_id\n    LEFT JOIN LATERAL (SELECT classification, conclusion FROM public.analyst_conclusions x\n                       WHERE x.incident_id = c.incident_id ORDER BY x.created_at DESC, x.id DESC LIMIT 1) lc ON true\n    LEFT JOIN public.asset_inventory a ON a.ip_address = i.primary_src_ip AND a.active\n), sup AS (\n    -- Un pendiente anterior del mismo episodio queda reemplazado (no se borra)\n    UPDATE public.pegaso_ai_jobs j\n    SET status = 'superseded', updated_at = now(),\n        closed_reason = 'Reemplazado por la evaluación de prioridad ' || c.assessment_id || ' (' || c.priority || ')'\n    FROM cand c\n    WHERE j.incident_id = c.incident_id AND j.status = 'pending' AND j.analysis_version = 'correlated-ai-0.5'\n    RETURNING j.id\n), ins AS (\n    INSERT INTO public.pegaso_ai_jobs\n        (incident_id, evidence_hash, analysis_version, model_name, context_payload, priority_assessment_id)\n    SELECT incident_id, md5(context::text), 'correlated-ai-0.5', 'qwen3:4b-instruct', context, assessment_id\n    FROM ctx\n    WHERE (SELECT count(*) FROM sup) >= 0          -- se ejecuta después de reemplazar los pendientes\n      AND length(context::text) <= 16000\n    ON CONFLICT (incident_id, evidence_hash, analysis_version, model_name) DO NOTHING\n    RETURNING id, incident_id, priority_assessment_id\n), ret AS (\n    -- CBR: registra qué casos se recuperaron para cada trabajo nuevo y con qué puntaje (1e).\n    INSERT INTO public.ai_case_retrievals (job_id, case_incident_id, score, matched_attributes)\n    SELECT i.id, k.case_incident_id, k.score, k.matched_attributes\n    FROM ins i JOIN cases k ON k.incident_id = i.incident_id\n    RETURNING id\n)\nSELECT (SELECT count(*) FROM cand)                                         AS candidates,\n       (SELECT count(*) FROM ins)                                          AS enqueued,\n       (SELECT count(*) FROM sup)                                          AS superseded,\n       coalesce((SELECT jsonb_agg(jsonb_build_object('incident_id', incident_id, 'size', length(context::text)))\n                 FROM ctx WHERE length(context::text) > 16000), '[]'::jsonb) AS too_large,\n       coalesce((SELECT jsonb_agg(jsonb_build_object('job_id', id, 'incident_id', incident_id, 'assessment_id', priority_assessment_id))\n                 FROM ins), '[]'::jsonb)                                   AS jobs,\n       (SELECT count(*) FROM ret)                                          AS case_retrievals;\n",
+        "options": {
+          "queryReplacement": "={{ ['50'] }}"
+        }
+      },
+      "name": "Encolar por prioridad v1",
+      "id": "c71dca13-559f-5ad1-88e4-796d3678388f",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        560,
+        420
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "Qzw5oP9xJiHgMFSQ",
+          "name": "Postgres account"
+        }
+      },
+      "notesInFlow": true,
+      "notes": "Hasta 50 episodios por ejecución, primero P4. Contexto congelado: prioridad y reglas, contexto operativo y evidencia con recuentos. Más de 16 000 caracteres: no se encola y se avisa en el resumen."
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n Code node (cola v0.5): resumen de la ejecución de \"Encolar IA v0.6\".\nconst snapshot = Object.values($('Guardar prioridad v1').first().json)[0];\nconst r = $input.first().json;\nconst tooLarge = Array.isArray(r.too_large) ? r.too_large : [];\nconst resumen = {\n  prioridad_v1: snapshot,\n  candidatos: Number(r.candidates),\n  encolados: Number(r.enqueued),\n  reemplazados: Number(r.superseded),\n  demasiado_grandes: tooLarge,\n  trabajos: r.jobs ?? [],\n};\nif (tooLarge.length) {\n  resumen.aviso = 'Hay episodios cuyo contexto supera 16 000 caracteres: no se encolan; revisar.';\n}\nreturn [{ json: resumen }];\n"
+      },
+      "name": "Resumen de cola",
+      "id": "775f4d74-99d1-5cff-a4b5-be523449c46d",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        840,
+        420
+      ],
+      "notesInFlow": true,
+      "notes": "Recuento de la ejecución."
+    }
+  ],
+  "connections": {
+    "Prueba manual": {
+      "main": [
+        [
+          {
+            "node": "Guardar prioridad v1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Programación": {
+      "main": [
+        [
+          {
+            "node": "Guardar prioridad v1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar prioridad v1": {
+      "main": [
+        [
+          {
+            "node": "Encolar por prioridad v1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Encolar por prioridad v1": {
+      "main": [
+        [
+          {
+            "node": "Resumen de cola",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

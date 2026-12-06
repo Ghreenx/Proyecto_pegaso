@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block titulo %}Accesos{% endblock %}
+{% block contenido %}
+<h1>Registro de accesos <small>últimos 200</small></h1>
+<p class="nota"><a href="/cuentas">← Volver a cuentas</a></p>
+<table>
+  <thead><tr><th>Cuándo (UTC)</th><th>Evento</th><th>Usuario</th><th>IP</th><th>Detalle</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr><td>{{ r.cuando }}</td><td>{{ r.evento }}</td><td>{{ r.usuario or '—' }}</td><td>{{ r.ip or '—' }}</td><td>{{ r.detalle or '' }}</td></tr>
+  {% else %}
+    <tr><td colspan="5">Sin registros.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

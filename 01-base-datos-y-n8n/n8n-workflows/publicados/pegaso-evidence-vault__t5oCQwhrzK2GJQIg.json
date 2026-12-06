@@ -1,0 +1,204 @@
+{
+  "name": "PEGASO - Evidence Vault",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "pegaso/evidence/pending",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "responseData": "allEntries",
+        "options": {}
+      },
+      "name": "Pending Webhook",
+      "id": "8de11f2b-2198-4b0e-84b4-8b6685619e73",
+      "webhookId": "0b7d3e52-6a41-4f2c-9d8e-5c1a2b3c4d01",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "notesInFlow": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "1GxHqQqr9ntpiblV",
+          "name": "Header Auth account"
+        }
+      },
+      "notes": "GET ?limit=N con cabecera X-PEGASO-Token. Lo llama el copiador de Wazuh."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- PEGASO - Evidence Vault - \"Pending Originals\"\n-- $1 = límite pedido por el copiador (texto; por defecto 200, entre 1 y 1000).\n-- Devuelve alertas de Wazuh vinculadas a episodios y sin original en la caja fuerte.\n-- Reintentos: tras k fallos se espera 2^k horas; como máximo 5 intentos.\nSELECT security_event_id,\n       retrieval_kind,\n       wazuh_alert_id,\n       wazuh_index_hint,\n       failed_attempts\nFROM public.evidence_pending_v1\nWHERE retrieval_kind = 'wazuh_alert'\n  AND failed_attempts < 5\n  AND (last_attempt_at IS NULL\n       OR last_attempt_at < now() - make_interval(hours => power(2, failed_attempts)::int))\nORDER BY first_linked_at, security_event_id\nLIMIT least(greatest(coalesce(NULLIF(regexp_replace($1, '[^0-9]', '', 'g'), '')::int, 200), 1), 1000);\n",
+        "options": {
+          "queryReplacement": "={{ [ String($json.query?.limit ?? '200') ] }}"
+        }
+      },
+      "name": "Pending Originals",
+      "id": "cb93e9ad-4786-40d4-b75f-3d3658c02d13",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        272,
+        0
+      ],
+      "alwaysOutputData": false,
+      "notesInFlow": true,
+      "credentials": {
+        "postgres": {
+          "id": "3jdBARB8fdgRzRXm",
+          "name": "Postgres account 2"
+        }
+      },
+      "notes": "Alertas vinculadas sin original (evidence_pending_v1), con espera tras fallos. Solo lectura."
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pegaso/evidence/store",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "name": "Store Webhook",
+      "id": "6ee6f1c9-80ec-4a9a-b521-db37eed582bd",
+      "webhookId": "0b7d3e52-6a41-4f2c-9d8e-5c1a2b3c4d02",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        272
+      ],
+      "notesInFlow": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "1GxHqQqr9ntpiblV",
+          "name": "Header Auth account"
+        }
+      },
+      "notes": "POST con los originales copiados del Indexer. Cabecera X-PEGASO-Token."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- PEGASO - Evidence Vault - \"Store Originals\"\n-- $1 = cuerpo JSON enviado por el copiador de Wazuh:\n--   {\"retriever\": \"...\", \"items\": [{\"security_event_id\": n, \"status\": \"ok\"|\"not_found\"|\"ambiguous\"|\"error\",\n--     \"origin_ref\": \"<id de alerta>\", \"source_location\": \"<índice>/_doc/<_id>\", \"document_text\": \"<_source exacto>\",\n--     \"retrieved_at\": \"<ISO>\", \"detail\": {...}}]}\n-- Solo se acepta un original si:\n--   * el evento sigue pendiente y es una alerta de Wazuh;\n--   * origin_ref es exactamente su wazuh_alert_id;\n--   * el texto es JSON válido y su campo \"id\" es ese mismo id de alerta.\n-- El sha256 lo calcula el trigger de evidence_original sobre el texto exacto.\nWITH p AS (\n    SELECT $1::jsonb AS b\n), items AS (\n    SELECT (x->>'security_event_id')::bigint AS security_event_id, x->>'status' AS status, x\n    FROM p, jsonb_array_elements(coalesce(p.b->'items', '[]'::jsonb)) AS x\n    WHERE x->>'security_event_id' ~ '^[0-9]+$'\n), who AS (\n    SELECT left(coalesce(nullif(b->>'retriever', ''), 'desconocido'), 100) AS retriever FROM p\n), valid AS (\n    SELECT i.*\n    FROM items i\n    JOIN public.evidence_pending_v1 v ON v.security_event_id = i.security_event_id\n    WHERE v.retrieval_kind = 'wazuh_alert'\n      AND (i.status IN ('not_found', 'ambiguous', 'error', 'unsupported')\n           OR (i.status = 'ok'\n               AND i.x->>'origin_ref' = v.wazuh_alert_id\n               AND CASE WHEN pg_input_is_valid(i.x->>'document_text', 'jsonb')\n                        THEN (i.x->>'document_text')::jsonb ->> 'id' = v.wazuh_alert_id\n                        ELSE false END))\n), stored AS (\n    INSERT INTO public.evidence_original\n        (security_event_id, origin_kind, origin_ref, source_location,\n         document_text, document, document_sha256, retrieved_at, retrieved_by, retrieval_method)\n    SELECT v.security_event_id, 'wazuh_alert', v.x->>'origin_ref', v.x->>'source_location',\n           v.x->>'document_text', (v.x->>'document_text')::jsonb,\n           encode(sha256(convert_to(v.x->>'document_text', 'UTF8')), 'hex'),\n           CASE WHEN pg_input_is_valid(v.x->>'retrieved_at', 'timestamptz')\n                THEN (v.x->>'retrieved_at')::timestamptz ELSE now() END,\n           w.retriever, 'indexer_source_v1'\n    FROM valid v, who w\n    WHERE v.status = 'ok'\n    ON CONFLICT (security_event_id, document_sha256) DO NOTHING\n    RETURNING security_event_id\n), failed AS (\n    INSERT INTO public.evidence_retrieval_attempt (security_event_id, status, detail, attempted_by)\n    SELECT v.security_event_id, v.status,\n           CASE WHEN jsonb_typeof(v.x->'detail') = 'object' THEN v.x->'detail' ELSE '{}'::jsonb END,\n           w.retriever\n    FROM valid v, who w\n    WHERE v.status IN ('not_found', 'ambiguous', 'error', 'unsupported')\n    RETURNING security_event_id\n)\nSELECT (SELECT count(*) FROM items)   AS received,\n       (SELECT count(*) FROM valid)   AS accepted,\n       (SELECT count(*) FROM stored)  AS stored,\n       (SELECT count(*) FROM failed)  AS failures_logged;\n",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json.body ?? {}) ] }}"
+        }
+      },
+      "name": "Store Originals",
+      "id": "02060819-26be-4542-b7da-bef3104d40f2",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        272,
+        272
+      ],
+      "alwaysOutputData": false,
+      "notesInFlow": true,
+      "credentials": {
+        "postgres": {
+          "id": "3jdBARB8fdgRzRXm",
+          "name": "Postgres account 2"
+        }
+      },
+      "notes": "Solo INSERT en evidence_original / evidence_retrieval_attempt; valida id de alerta y JSON."
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes"
+            }
+          ]
+        }
+      },
+      "name": "Every 5 Minutes",
+      "id": "f08512eb-a08f-434b-b881-799e73584765",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- PEGASO - Evidence Vault - \"Store Embedded Discovery Records\" (cada 5 min)\n-- Discovery TI positivos (candidate) que llegan con el registro de archives.json\n-- incrustado (provenance.archive_record, paso 2): se copia a la caja fuerte solo si\n-- el sha256 del texto es exactamente provenance.archive_sha256, calculado en Wazuh\n-- sobre los bytes de la línea. Si no coincide, se registra el fallo una sola vez.\nWITH cand AS (\n    SELECT v.security_event_id, se.ingested_at, se.raw_event->'provenance' AS p\n    FROM public.evidence_pending_v1 v\n    JOIN public.security_events se ON se.id = v.security_event_id\n    WHERE v.retrieval_kind = 'embedded_archive'\n), ok AS (\n    SELECT *\n    FROM cand\n    WHERE pg_input_is_valid(p->>'archive_record', 'jsonb')\n      AND encode(sha256(convert_to(p->>'archive_record', 'UTF8')), 'hex') = p->>'archive_sha256'\n), stored AS (\n    INSERT INTO public.evidence_original\n        (security_event_id, origin_kind, origin_ref, source_location,\n         document_text, document, document_sha256, retrieved_at, retrieved_by, retrieval_method)\n    SELECT security_event_id, 'wazuh_archive', coalesce(p->>'archive_id', '-'),\n           coalesce(p->>'archive_file', '-') || '#offset=' || coalesce(p->>'archive_offset', '-'),\n           p->>'archive_record', (p->>'archive_record')::jsonb, p->>'archive_sha256',\n           ingested_at, 'pegaso_destination_discovery@wazuh', 'discovery_embedded_v1'\n    FROM ok\n    ON CONFLICT (security_event_id, document_sha256) DO NOTHING\n    RETURNING security_event_id\n), mismatched AS (\n    INSERT INTO public.evidence_retrieval_attempt (security_event_id, status, detail, attempted_by)\n    SELECT c.security_event_id, 'error',\n           jsonb_build_object('motivo', 'el registro incrustado no es JSON válido o su sha256 no es archive_sha256'),\n           'pegaso_evidence_vault@n8n'\n    FROM cand c\n    WHERE NOT EXISTS (SELECT 1 FROM ok WHERE ok.security_event_id = c.security_event_id)\n      AND NOT EXISTS (SELECT 1 FROM public.evidence_retrieval_attempt a WHERE a.security_event_id = c.security_event_id)\n    RETURNING security_event_id\n)\nSELECT (SELECT count(*) FROM cand)       AS pending_embedded,\n       (SELECT count(*) FROM stored)     AS stored,\n       (SELECT count(*) FROM mismatched) AS mismatches_logged;\n",
+        "options": {}
+      },
+      "name": "Store Embedded Discovery Records",
+      "id": "2c8c05bc-e391-45fb-b367-4acc6a5b8053",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        272,
+        528
+      ],
+      "alwaysOutputData": false,
+      "notesInFlow": true,
+      "credentials": {
+        "postgres": {
+          "id": "3jdBARB8fdgRzRXm",
+          "name": "Postgres account 2"
+        }
+      },
+      "notes": "Copia el registro incrustado de los Discovery TI positivos si su sha256 coincide."
+    },
+    {
+      "parameters": {
+        "content": "## PEGASO - Evidence Vault\nCaja fuerte de originales (paso 3 de la Fase 2b).\n- Webhooks con Header Auth (X-PEGASO-Token).\n- Postgres con la cuenta pegaso_evidence: solo puede leer y añadir originales.\n- SQL versionado en n8n/workflows/evidence-vault/.",
+        "height": 220,
+        "width": 420
+      },
+      "name": "Sticky Note",
+      "id": "dff1acca-d364-4531-af6e-3b0f05fdf3d0",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        560,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Pending Webhook": {
+      "main": [
+        [
+          {
+            "node": "Pending Originals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store Webhook": {
+      "main": [
+        [
+          {
+            "node": "Store Originals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 5 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Store Embedded Discovery Records",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "pinData": {}
+}

@@ -1,0 +1,255 @@
+{
+  "name": "PEGASO - Encolar casos IA - v0.4",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Prueba manual",
+      "id": "35a37a9f-aef7-4946-8537-ed33a750a315",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        352
+      ],
+      "notesInFlow": true,
+      "notes": "Inicia una ejecución al pulsar Execute workflow. Usa los mismos controles que la ejecución programada; no genera tráfico de prueba."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Primera prueba histórica; después cambiar replay=false para últimas24h.\nconst replay=false;\nconst end=new Date();\nreturn [{json:{apply:false,from_utc:replay?'2026-10-14T17:30:00Z':new Date(end.getTime()-86400000).toISOString(),to_utc:replay?'2026-10-14T17:45:00Z':end.toISOString(),exercise_by_incident:{'681':'Ejercicio controlado autorizado desde Kali. Tráfico observado; no demuestra infección. TI del proveedor recuperada mediante reenvío manual por retraso de ingesta.'}}}];"
+      },
+      "name": "Configurar prueba",
+      "id": "742b402a-cc5a-462c-a475-55f00216a736",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        352
+      ],
+      "notesInFlow": true,
+      "notes": "replay=true: ejercicio histórico. Tras comprobarlo, replay=false: últimas24h. apply=false conserva la correlación Scan en modo consulta: este productor escribe solo en pegaso_ai_jobs. No selecciona un ID fijo; encola todos los casos compatibles del intervalo. La etiqueta del ejercicio se limita al caso681."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Parameters: JSON {from_utc, to_utc, apply}. apply defaults to false.\n-- Known legacy model: 300-second start-time windows, not packet-time proof.\nWITH params AS (\n  SELECT ($1::jsonb->>'from_utc')::timestamptz AS from_ts,\n         ($1::jsonb->>'to_utc')::timestamptz AS to_ts,\n         COALESCE(($1::jsonb->>'apply')::boolean, false) AS apply\n), behavior AS MATERIALIZED (\n  SELECT b.*, ie.incident_id\n  FROM public.security_events b\n  JOIN public.incident_events ie ON ie.security_event_id = b.id\n    AND ie.relation_type = 'candidate'\n  CROSS JOIN params p\n  WHERE b.event_class = 'behavioral_anomaly' AND b.route = 'candidate'\n    AND b.extensions #>> '{behavioral,model}' = 'isolation_forest_p5'\n    AND b.src_ip IS NOT NULL AND NULLIF(b.site, '') IS NOT NULL\n    AND b.event_time >= p.from_ts AND b.event_time < p.to_ts\n    AND p.to_ts > p.from_ts AND p.to_ts - p.from_ts <= interval '24 hours'\n), pairs AS MATERIALIZED (\n  SELECT DISTINCT b.incident_id, b.id AS behavior_id, s.id AS scan_id,\n    b.src_ip, b.site, b.event_time AS window_start,\n    b.event_time + interval '5 minutes' AS window_end,\n    s.event_time AS scan_time, s.detection_signature,\n    s.dst_ip, s.dst_port\n  FROM behavior b\n  JOIN public.security_events s ON s.src_ip = b.src_ip AND s.site = b.site\n    AND s.event_time >= b.event_time\n    AND s.event_time < b.event_time + interval '5 minutes'\n  WHERE s.source_product = 'Suricata' AND s.event_class = 'ids.alert'\n    AND s.route = 'context' AND s.detection_signature ILIKE 'ET SCAN %'\n), selected AS (\n  SELECT DISTINCT ON (incident_id, scan_id) * FROM pairs\n  ORDER BY incident_id, scan_id, window_start DESC, behavior_id\n), inserted AS (\n  INSERT INTO public.incident_events\n    (incident_id, security_event_id, relation_type, relation_reason)\n  SELECT m.incident_id, m.scan_id, 'contextual',\n    format('behavior_scan_context_v01: mismo origen y sitio; alerta de escaneo en ventana [%s,%s) de Behavior %s. Asociacion contextual, no confirma mismo flujo ni compromiso.',\n      m.window_start, m.window_end, m.behavior_id)\n  FROM selected m CROSS JOIN params p WHERE p.apply\n  ON CONFLICT (incident_id, security_event_id) DO NOTHING\n  RETURNING incident_id, security_event_id\n), reports AS (\n  SELECT incident_id, host(src_ip) AS src_ip, site,\n    min(window_start) AS first_window, max(window_end) AS last_window_end,\n    array_agg(DISTINCT behavior_id ORDER BY behavior_id) AS behavior_event_ids,\n    array_agg(DISTINCT scan_id ORDER BY scan_id) AS suricata_event_ids,\n    count(DISTINCT scan_id) AS scan_alerts,\n    'media'::text AS investigation_priority,\n    'scenario-policy-0.1 / behavior_scan_context_v01'::text AS priority_rule,\n    'Anomalia Behavior y alerta de escaneo Suricata del mismo host, sitio y ventana. Requiere investigacion; no demuestra compromiso.'::text AS priority_reason,\n    'Prioridad de investigacion de este escenario; no sustituye la prioridad global ni rebaja otros hallazgos del episodio.'::text AS priority_scope,\n    'Modelo operativo start-time. Procedencia de laboratorio no inferida automaticamente; revisar etiquetas y contexto del ejercicio.'::text AS limitations\n  FROM pairs GROUP BY incident_id, src_ip, site\n)\nSELECT (SELECT apply FROM params) AS applied,\n  (SELECT count(*) FROM pairs) AS matching_pairs,\n  (SELECT count(*) FROM selected) AS proposed_links,\n  (SELECT count(*) FROM inserted) AS inserted_links,\n  (SELECT count(*) FROM selected m JOIN public.incident_events ie\n     ON ie.incident_id = m.incident_id AND ie.security_event_id = m.scan_id) AS previously_linked,\n  COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.incident_id) FROM reports r), '[]'::jsonb) AS cases;\n",
+        "options": {
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "name": "Correlacionar Behavior y Scan",
+      "id": "986d00db-7b37-4e1e-8a46-18b0a8171027",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        544,
+        352
+      ],
+      "notesInFlow": true,
+      "credentials": {
+        "postgres": {
+          "id": "Qzw5oP9xJiHgMFSQ",
+          "name": "Postgres account"
+        }
+      },
+      "notes": "Lee PostgreSQL (base pegaso). Busca Behavior del modelo isolation_forest_p5 y alertas Suricata ET SCAN del mismo host y sitio, dentro de su ventana de 5 minutos. Con apply=true añade relaciones contextual al episodio existente sin duplicarlas. Devuelve coincidencias, inserciones y casos. La prioridad media corresponde solo a este escenario; no se guarda como prioridad global. Coincidencia temporal no confirma compromiso. Seleccionar la credencial de PEGASO en este nodo."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Read-only dossier. $1: interval config; $2: preceding scan result.\n-- TI links are computed, not inserted into legacy priority support tables.\nWITH params AS (\n SELECT ($1::jsonb->>'from_utc')::timestamptz lo,\n        ($1::jsonb->>'to_utc')::timestamptz hi\n), behavior AS MATERIALIZED (\n SELECT b.*, ie.incident_id\n FROM public.security_events b\n JOIN public.incident_events ie ON ie.security_event_id=b.id AND ie.relation_type='candidate'\n CROSS JOIN params p\n WHERE b.route='candidate' AND b.event_class='behavioral_anomaly'\n AND b.extensions #>> '{behavioral,model}' = 'isolation_forest_p5'\n AND b.src_ip IS NOT NULL AND NULLIF(b.site,'') IS NOT NULL\n AND b.event_time >= p.lo AND b.event_time < p.hi\n AND p.hi > p.lo AND p.hi-p.lo <= interval '24 hours'\n), matches AS MATERIALIZED (\n SELECT b.incident_id,b.id behavior_id,b.src_ip,b.site,b.event_time window_start,\n e.id event_id,e.event_time,e.dst_ip,e.dst_port,e.source_product,e.event_class,\n e.detection_signature,e.extensions,\n CASE WHEN e.event_class='threat_intelligence_positive' THEN 'ti' ELSE 'scan' END family\n FROM behavior b\n JOIN public.security_events e ON e.src_ip=b.src_ip AND e.site=b.site\n AND e.event_time >= b.event_time AND e.event_time < b.event_time+interval '5 minutes'\n WHERE (e.source_product='Suricata' AND e.event_class='ids.alert'\n        AND e.route='context' AND e.detection_signature ILIKE 'ET SCAN %')\n OR (e.source_product='Destination Discovery' AND e.route='candidate'\n     AND e.event_class='threat_intelligence_positive'\n     AND e.extensions #>> '{threat_intelligence,status}'='positive_ti')\n), distinct_events AS (\n SELECT DISTINCT ON (incident_id,event_id) * FROM matches\n ORDER BY incident_id,event_id,window_start DESC,behavior_id\n), cases AS (\n SELECT m.incident_id,host(m.src_ip) src_ip,m.site,\n count(*) FILTER (WHERE family='scan') scan_alerts,\n count(*) FILTER (WHERE family='ti') ti_events,\n count(DISTINCT dst_ip) FILTER (WHERE family='ti') ti_destinations,\n count(*) FILTER (WHERE family='ti' AND extensions #>> '{firewall,action}'='timeout') ti_timeout_events,\n 'host_site_behavior_window'::text correlation_rule,\n 'computed_context_not_persisted'::text ti_link_storage,\n 'pending_human_review'::text review_status,\n 'media'::text investigation_priority,\n 'Prioridad provisional de investigación por Behavior y evidencia contextual compatible. No sustituye prioridad global; no certifica compromiso ni conexión establecida.'::text priority_reason,\n 'Modelo operativo start-time. Las horas de firewall pueden describir cierre de sesión. No se infiere laboratorio ni infección. TI reenviada conserva hora original; la ingestión tardía no demuestra correlación en tiempo real.'::text limitations,\n (SELECT jsonb_agg(jsonb_build_object(\n   'event_id',b.id,'time_utc',b.event_time,\n   'time_ecuador',to_char(b.event_time AT TIME ZONE 'America/Guayaquil','YYYY-MM-DD\"T\"HH24:MI:SS')||'-05:00',\n   'model',b.extensions #>> '{behavioral,model}',\n   'anomaly_score',b.extensions #> '{behavioral,anomaly_score}',\n   'features',b.extensions #> '{behavioral,features}') ORDER BY b.event_time,b.id)\n  FROM behavior b WHERE b.incident_id=m.incident_id\n  AND EXISTS (SELECT 1 FROM matches x WHERE x.incident_id=b.incident_id AND x.behavior_id=b.id)\n ) behavior_evidence,\n jsonb_agg(jsonb_build_object(\n   'event_id',event_id,'family',family,'time_utc',event_time,\n   'time_ecuador',to_char(event_time AT TIME ZONE 'America/Guayaquil','YYYY-MM-DD\"T\"HH24:MI:SS.MS')||'-05:00',\n   'source_product',source_product,'dst_ip',dst_ip,'dst_port',dst_port,\n   'signature',detection_signature,\n   'firewall_action',extensions #>> '{firewall,action}',\n   'connection_established',NULL,\n   'ti_records',CASE WHEN family='ti' THEN (\n     SELECT COALESCE(jsonb_agg(jsonb_build_object(\n       'provider',r->>'provider','indicator',r->>'indicator_value',\n       'indicator_type',r #>> '{metadata,ioc_type}','ioc_port',r #> '{metadata,port}',\n       'verdict',r->>'verdict','provider_score',r->'provider_score',\n       'threat_type',r #>> '{metadata,threat_type}',\n       'malware',r #>> '{metadata,malware}',\n       'queried_at',r->>'queried_at','expires_at',r->>'expires_at'\n     )), '[]'::jsonb)\n     FROM jsonb_array_elements(CASE\n       WHEN jsonb_typeof(extensions #> '{threat_intelligence,positive_records}')='array'\n       THEN extensions #> '{threat_intelligence,positive_records}' ELSE '[]'::jsonb END) r\n   ) ELSE '[]'::jsonb END\n ) ORDER BY event_time,event_id) contextual_evidence\n FROM distinct_events m GROUP BY m.incident_id,m.src_ip,m.site\n)\nSELECT 'behavior-scan-ti-context-0.2' AS context_version,\n $2::jsonb - 'cases' AS scan_persistence,\n true AS human_review_required,\n COALESCE((SELECT jsonb_agg(to_jsonb(c) ORDER BY incident_id) FROM cases c),'[]'::jsonb) AS cases;\n",
+        "options": {
+          "queryReplacement": "={{ [JSON.stringify($(\"Configurar prueba\").first().json), JSON.stringify($json)] }}"
+        }
+      },
+      "name": "Reunir Behavior Scan y TI",
+      "id": "ad24493f-3fa0-47bb-af81-05c75d00530a",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        864,
+        352
+      ],
+      "notesInFlow": true,
+      "credentials": {
+        "postgres": {
+          "id": "Qzw5oP9xJiHgMFSQ",
+          "name": "Postgres account"
+        }
+      },
+      "notes": "Solo lectura sobre pegaso. Reúne eventos del mismo host, sitio y ventana Behavior. Incluye TI positiva ya almacenada, sin consultar APIs; usa hora del evento y admite llegada tardía. Funciona con cualquier episodio compatible, también sin Scan. Devuelve IOC, puerto, proveedor y acción firewall. No convierte timeout/accept/close en prueba de éxito o bloqueo. Relaciones TI calculadas en el resumen: no modifica las antiguas tablas de prioridad. Seleccionar credencial pegaso_app."
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes"
+            }
+          ]
+        }
+      },
+      "name": "Programación",
+      "id": "071f7c87-4ddb-4ca8-bb56-6b93b2a51cf7",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        576
+      ],
+      "notesInFlow": true,
+      "notes": "Solo se ejecuta automáticamente al publicar. Primero verificar una ejecución manual."
+    },
+    {
+      "parameters": {
+        "jsCode": "const settings=$('Configurar prueba').first().json;\nconst input=$input.first().json;\nconst jobs=[],skipped=[];\nconst canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;\nfor(const current of input.cases??[]){\n try{\n const context=(function(){\n// One selected incident per manual execution. No silent evidence truncation.\nconst config = {...settings,analysis_incident_id:current.incident_id};\nconst result = {cases:[current]};\nconst id = Number(config.analysis_incident_id);\nif (!Number.isSafeInteger(id) || id <= 0) throw Error('Configura analysis_incident_id.');\nconst cases = result.cases.filter(c => Number(c.incident_id) === id);\nif (cases.length !== 1) throw Error('El episodio elegido no aparece una sola vez en el resumen. Revisar ID e intervalo.');\nconst c = cases[0];\nconst features = ['connection_count','unique_dst_ips','unique_dst_ports','p5_connections',\n 'external_connections','tcp_s0_count','p5_tcp_s0_count','external_tcp_s0_count'];\nconst evidence = [\n ...c.behavior_evidence.map(e => ({event_id:String(e.event_id),source:'Isolation Forest',\n  time_ecuador:e.time_ecuador,model:e.model,anomaly_score:e.anomaly_score,\n  features:Object.fromEntries(features.map(k => [k,e.features?.[k] ?? null]))})),\n ...c.contextual_evidence.map(e => ({event_id:String(e.event_id),source:e.source_product,\n  family:e.family,time_ecuador:e.time_ecuador,dst_ip:e.dst_ip,dst_port:e.dst_port,\n  signature:e.signature,firewall_action:e.firewall_action,\n  connection_established:e.connection_established,ti_records:e.ti_records}))\n];\nif (!evidence.length || new Set(evidence.map(e=>e.event_id)).size !== evidence.length)\n throw Error('Evidencia vacía o duplicada.');\nconst context = {\n context_version:'pegaso-correlated-ai-0.3-review',\n episode:{incident_id:id,src_ip:c.src_ip,site:c.site},\n asset_context:null,\n exercise_context:config.exercise_by_incident?.[String(id)] ?? null,\n priority:{value:c.investigation_priority,scope:'propuesta provisional del escenario, no prioridad global',reason:c.priority_reason},\n correlation:{rule:c.correlation_rule,ti_link_storage:c.ti_link_storage,\n  scan_alerts:c.scan_alerts,ti_events:c.ti_events,ti_destinations:c.ti_destinations,\n  ti_timeout_events:c.ti_timeout_events,limitations:c.limitations},\n evidence\n};\nif (JSON.stringify(context).length > 16000)\n throw Error('Contexto mayor a 16000 caracteres; reducir el intervalo antes de consultar. No se descartó evidencia.');\nreturn context;\n\n})();\n context.evidence.sort((a,b)=>a.event_id.localeCompare(b.event_id));\n for(const e of context.evidence)if(e.ti_records)e.ti_records.sort((a,b)=>JSON.stringify(canonical(a)).localeCompare(JSON.stringify(canonical(b))));\n jobs.push({incident_id:current.incident_id,context_payload:canonical(context)});\n }catch(e){skipped.push({incident_id:current.incident_id,error:e.message});}\n}\nreturn [{json:{jobs,skipped}}];"
+      },
+      "name": "Preparar trabajos",
+      "id": "2f41dc47-0888-48f5-a1de-528b876a7a90",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1152,
+        352
+      ],
+      "notesInFlow": true,
+      "notes": "Compacta TODOS los casos y ordena evidencia para deduplicar. Contextos demasiado grandes quedan en skipped con motivo, sin llamada a Ollama. El contexto incluye la política y procedencia; cualquier cambio material produce una nueva versión."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- JSON input: [{incident_id, context_payload}]. Fingerprint is for deduplication,\n-- not a cryptographic integrity guarantee. Version fixes prompt and model options.\nWITH inputs AS (\n SELECT (j->>'incident_id')::bigint incident_id, j->'context_payload' payload\n FROM jsonb_array_elements($1::jsonb) j\n), added AS (\n INSERT INTO public.pegaso_ai_jobs\n (incident_id,evidence_hash,analysis_version,model_name,context_payload)\n SELECT incident_id,md5(payload::text),'correlated-ai-0.4','qwen3:4b-instruct',payload\n FROM inputs\n WHERE jsonb_typeof(payload)='object'\n AND (payload #>> '{episode,incident_id}')::bigint=incident_id\n ON CONFLICT (incident_id,evidence_hash,analysis_version,model_name) DO NOTHING\n RETURNING id,incident_id,status\n)\nSELECT (SELECT count(*) FROM inputs) AS proposed,\n count(*) AS inserted,\n COALESCE(jsonb_agg(to_jsonb(added)), '[]'::jsonb) AS jobs FROM added;\n",
+        "options": {
+          "queryReplacement": "={{ [JSON.stringify($json.jobs)] }}"
+        }
+      },
+      "name": "Encolar sin duplicar",
+      "id": "63b5d4f9-14ec-4ad3-bcbc-80020ae3b696",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        1456,
+        352
+      ],
+      "notesInFlow": true,
+      "credentials": {
+        "postgres": {
+          "id": "Qzw5oP9xJiHgMFSQ",
+          "name": "Postgres account"
+        }
+      },
+      "notes": "Inserta trabajo pending solo si el contexto, caso, modelo y versión no existían. No consulta Ollama. Usa credencial pegaso_app sobre pegaso. El hash es de deduplicación, no de seguridad."
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:{...$input.first().json,skipped:$('Preparar trabajos').first().json.skipped}}];"
+      },
+      "name": "Resumen de cola",
+      "id": "0ac79c0e-05cf-4104-b05a-bc4abf126105",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        352
+      ],
+      "notesInFlow": true,
+      "notes": "Muestra trabajos insertados y casos omitidos con su error. Revisar skipped; un nodo verde no implica cobertura completa."
+    },
+    {
+      "parameters": {
+        "content": "## 1 · Cola de casos\n\nCada5min, tras publicar, consulta casos Behavior + Scan/TI dentro del intervalo y encola contextos nuevos. Primero ejecutar histórico, revisar inserted y skipped; repetir debe insertar0. Luego replay=false y publicar. No llama al modelo.\n\nAlcance: modelo legacy start-time y las reglas ya probadas. No cubre todos los incidentes de PEGASO. Ventana móvil24h: evidencia fuera de ella requiere replay explícito. Cambios de contexto (también por salida del horizonte) pueden generar otro análisis. No modifica prioridad global.",
+        "height": 250,
+        "width": 1700
+      },
+      "name": "Guía",
+      "id": "e849e6a9-6b73-4a27-8356-991ff5af29af",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Prueba manual": {
+      "main": [
+        [
+          {
+            "node": "Configurar prueba",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Programación": {
+      "main": [
+        [
+          {
+            "node": "Configurar prueba",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configurar prueba": {
+      "main": [
+        [
+          {
+            "node": "Correlacionar Behavior y Scan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Correlacionar Behavior y Scan": {
+      "main": [
+        [
+          {
+            "node": "Reunir Behavior Scan y TI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reunir Behavior Scan y TI": {
+      "main": [
+        [
+          {
+            "node": "Preparar trabajos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar trabajos": {
+      "main": [
+        [
+          {
+            "node": "Encolar sin duplicar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Encolar sin duplicar": {
+      "main": [
+        [
+          {
+            "node": "Resumen de cola",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "pinData": {}
+}

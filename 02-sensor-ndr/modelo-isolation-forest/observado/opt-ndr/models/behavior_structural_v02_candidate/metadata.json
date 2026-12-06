@@ -1,0 +1,64 @@
+{
+  "model_id": "behavior_structural_v02_candidate",
+  "version": "0.2-candidate",
+  "status": "candidate_not_deployed",
+  "created_at": "2026-10-13T05:05:09.547727+00:00",
+  "scope": {
+    "zone": "p5",
+    "window_minutes": 5
+  },
+  "features": [
+    "connection_count",
+    "unique_dst_ips",
+    "unique_dst_ports",
+    "unique_p5_dst_ips",
+    "unique_external_dst_ips",
+    "p5_connections",
+    "external_connections",
+    "tcp_s0_count",
+    "p5_tcp_s0_count",
+    "unique_p5_s0_dst_ips",
+    "unique_p5_s0_dst_ports",
+    "external_tcp_s0_count"
+  ],
+  "feature_count": 12,
+  "hyperparameters": {
+    "n_estimators": 500,
+    "contamination": "auto",
+    "random_state": 42
+  },
+  "training_dataset": {
+    "path": "/opt/ndr/features_5m_v01_replay.csv",
+    "records": 400,
+    "sha256": "11403c397697ea5683007c521c8f7fba59a60f7eb37c41bac04966102d1bbb31"
+  },
+  "source_snapshot": {
+    "path": "/opt/ndr/conn_longflow_test_snapshot.jsonl",
+    "sha256": "548c4f553ebecd7d219ea7d7cf0fe7f49dd232f78ee391c94c72d72fd9cc8b4c"
+  },
+  "results": {
+    "records": 400,
+    "anomalies": 52,
+    "normal": 348
+  },
+  "validation": {
+    "seeds_tested": 10,
+    "stable_anomalies": 52,
+    "union_anomalies": 52,
+    "core_union_ratio": 1.0,
+    "jaccard_200_vs_500": 1.0,
+    "classification_changes_200_vs_500": 0
+  },
+  "runtime": {
+    "python": "3.12.3",
+    "platform": "Linux-6.8.0-146-generic-x86_64-with-glibc2.39",
+    "numpy": "1.26.4",
+    "scikit_learn": "1.4.1.post1",
+    "joblib": "1.3.2"
+  },
+  "methodological_note": "Modelo basado exclusivamente en doce features estructurales. Se excluyen bytes y paquetes acumulados debido a la ambiguedad temporal observada en conexiones Zeek de larga duracion o que atraviesan limites de ventanas de cinco minutos.",
+  "deployment": {
+    "active": false,
+    "replaces_operational_model": false
+  }
+}

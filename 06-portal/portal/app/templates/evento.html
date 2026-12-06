@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% import "_ips.html" as ipsm %}
+{% block titulo %}Evento {{ ev.evento }}{% endblock %}
+{% block contenido %}
+<h1>Evento {{ ev.evento }} <small>{{ ev.fuente }} · {{ ev.clase }}</small></h1>
+<div class="columnas">
+{% set es_anomalia = ev.clase == 'behavioral_anomaly' %}
+<dl class="ficha">
+  <dt>Cuándo</dt><dd>{{ ev.hora|ec }} <small>({{ ev.hora|utc }})</small>{% if ev.ingresado %}<br><small>ingresado {{ ev.ingresado|ec }}</small>{% endif %}</dd>
+  <dt>Fuente</dt><dd>{{ termino('fuente', ev.fuente) }}{% if ev.sensor %} · {{ ev.sensor }}{% endif %}{% if ev.sitio %} · sitio {{ ev.sitio }}{% endif %}</dd>
+  <dt>Ruta del filtro de entrada</dt><dd>{{ termino('ruta', ev.ruta) }}{% if ev.motivo_ruta %} ({{ ev.motivo_ruta }}){% endif %}</dd>
+  <dt>{% if es_anomalia %}Equipo{% else %}Origen{% endif %}</dt><dd>{{ ev.origen_ip or '—' }}{% if ev.origen_puerto %}:{{ ev.origen_puerto }}{% endif %}{% if ev.origen_zona %} ({{ ev.origen_zona }}){% endif %}</dd>
+  {% if not es_anomalia %}
+  <dt>Destino</dt><dd>{{ ev.destino_ip or '—' }}{% if ev.destino_puerto %}:{{ ev.destino_puerto }}{% endif %}{% if ev.destino_zona %} ({{ ev.destino_zona }}){% endif %}</dd>
+  {% if ev.nat_ip %}<dt>NAT</dt><dd>{{ ev.nat_ip }}{% if ev.nat_puerto %}:{{ ev.nat_puerto }}{% endif %}</dd>{% endif %}
+  <dt>Protocolo / aplicación</dt><dd>{{ ev.protocolo or '—' }}{% if ev.aplicacion %} / {{ ev.aplicacion }}{% endif %}</dd>
+  {% if ev.sentido %}<dt>Sentido</dt><dd>{{ ev.sentido }}</dd>{% endif %}
+  {% if ev.accion %}<dt>Acción</dt><dd>{{ termino('accion', ev.accion) }} <small>(del equipo que vio el tráfico)</small></dd>{% endif %}
+  {% if ev.bytes_enviados or ev.bytes_recibidos %}<dt>Volumen</dt><dd>{{ ev.bytes_enviados or '?' }} B enviados · {{ ev.bytes_recibidos or '?' }} B recibidos</dd>{% endif %}
+  {% endif %}
+</dl>
+<dl class="ficha">
+  {% if es_anomalia %}
+  {% if ev.anomalia %}<dt>Anomalía</dt><dd>{{ rareza_corta(ev.anomalia, anomalia.percentil if anomalia else None) }} <small>({{ ev.modelo_anomalia }})</small></dd>{% endif %}
+  {% if anomalia and anomalia.destinos %}<dt>Destinos</dt><dd>{{ destinos_corto(anomalia.destinos) }} <small>(puertos por destino, abajo)</small></dd>{% endif %}
+  {% else %}
+  {% if ev.firma %}<dt>Firma</dt><dd>{{ ev.firma }}</dd>{% endif %}
+  {% if ev.categoria or ev.severidad %}<dt>Categoría / severidad</dt><dd>{{ ev.categoria or '—' }}{% if ev.severidad %} · {{ ev.severidad }}{% endif %}</dd>{% endif %}
+  {% if ev.virus %}<dt>Virus</dt><dd>{{ ev.virus }}</dd>{% endif %}
+  {% if ev.dominio %}<dt>Dominio</dt><dd>{{ ev.dominio }}</dd>{% endif %}
+  {% if ev.host_web or ev.url %}<dt>Web</dt><dd>{{ ev.host_web or '' }}{{ ev.url or '' }}</dd>{% endif %}
+  {% if ev.ti_estado %}<dt>TI</dt><dd>{% if ev.ti_estado == 'reputation_signal' and abuse %}{{ confianza_abuseipdb(abuse.puntuacion) }} · AbuseIPDB{% else %}{{ termino('ti_estado', ev.ti_estado) }}{% if ev.ti_proveedores %} · {{ ev.ti_proveedores|join(', ') }}{% endif %}{% endif %}</dd>{% endif %}
+  {% endif %}
+  <dt>Wazuh</dt><dd>regla {{ ev.regla_wazuh or '—' }} · alerta {{ ev.alerta_wazuh or '—' }}</dd>
+  <dt>Episodios</dt><dd>{% for i in ev.episodios or [] %}<a href="/episodios/{{ i }}">{{ i }}</a> {% else %}ninguno (evento suelto){% endfor %}</dd>
+</dl>
+</div>
+
+{% if anomalia and anomalia.caracteristicas %}
+<section>
+  <h2>Por qué se marcó como anómala</h2>
+  <p class="nota">Rareza: {{ rareza(anomalia.puntuacion, anomalia.percentil) }}</p>
+  {{ escala_rareza(anomalia.puntuacion) }}
+  <p class="nota">El modelo (Isolation Forest) comparó estas 16 medidas del equipo en la ventana de 5 minutos con lo normal de la red. La puntuación mide <b>rareza, no peligro</b>; ninguna medida por sí sola es un ataque, y las <span class="resaltado">resaltadas</span> suelen indicar escaneo o fuerza bruta.</p>
+  <div class="columnas">
+  {% for g in caracteristicas_anomalia(anomalia.caracteristicas) %}
+    <table class="anomalia">
+      <thead><tr><th>{{ g.titulo }}</th><th>Valor</th></tr></thead>
+      <tbody>
+      {% for f in g.filas %}
+        <tr{% if f.resaltar %} class="resaltar"{% endif %}><td><span class="termino" title="{{ f.explicacion }}">{{ f.nombre }}</span></td><td>{{ f.valor }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  {% endfor %}
+  </div>
+  {% if anomalia.destinos %}
+  <h3>Destinos principales (en esos 5 minutos)</h3>
+  <table class="anomalia">
+    <thead><tr><th>Destino</th><th>Zona</th><th>Conexiones</th><th>Puertos</th></tr></thead>
+    <tbody>
+    {% for d in anomalia.destinos %}<tr><td>{{ d.ip }}</td><td>{{ termino('zona_red', d.zona) }}</td><td>{{ d.conns }}</td><td>{{ d.puertos|join(', ') if d.puertos else '—' }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <p class="nota">Los puertos son los que se usaron con cada destino en esa ventana.</p>
+  {% else %}<p class="nota">El detalle de cuáles destinos y puertos solo está en las anomalías nuevas (desde que se activó esta función).</p>{% endif %}
+</section>
+{% endif %}
+
+{{ ipsm.recuadro(ipdata, [('origen', ev.origen_ip, ev.origen_puerto), ('destino', ev.destino_ip, ev.destino_puerto)], ya_ti) }}
+
+{% if ti %}
+{#- Motivo de cualquier fuente de TI (portal/app/motivos.py): lo guardado con el evento o, si no lo trae, la consulta más reciente (015) -#}
+{% macro pendiente(t) -%}
+<span class="termino" title="El motivo llega con las consultas nuevas a AbuseIPDB (Destination Discovery v2, desde el 2026-10-17). La consulta guardada de esta IP es anterior: se volverá a consultar cuando venza{% if t.vence_cache %} (el {{ t.vence_cache|ec }}){% endif %} y haya cupo.">motivo pendiente</span>
+{%- endmacro %}
+{% macro lista_motivos(motivos, maximo=None) -%}
+{%- set ver = motivos[:maximo] if maximo else motivos -%}
+{% for x in ver %}<span class="termino" title="{{ x.explicacion }}">{{ x.nombre }}</span>{% if x.recuento %} ({{ x.recuento }}){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}{% if maximo and motivos|length > maximo %} · y {{ motivos|length - maximo }} más{% endif %}
+{%- endmacro %}
+{% macro motivo_celda(t) -%}
+{%- set m = motivo_ti(t) -%}
+{%- if m.motivos -%}{{ lista_motivos(m.motivos, 3) }}
+{%- elif m.pendiente -%}{{ pendiente(t) }}
+{%- elif m.origen -%}sin categorías en los reportes
+{%- else -%}—
+{%- endif -%}
+{%- endmacro %}
+<section>
+  <h2>Inteligencia de amenazas</h2>
+  <table>
+    <thead><tr><th>Proveedor</th><th>Veredicto</th><th>Puntuación (AbuseIPDB: confianza de abuso)</th><th>Tipo de IOC</th><th>Tipo de amenaza / motivo</th><th>Malware</th><th>Confianza</th></tr></thead>
+    <tbody>
+    {% for t in ti %}<tr><td>{{ t.proveedor }}</td><td>{{ termino('ti_veredicto', t.veredicto) }}</td><td>{% if t.proveedor == 'AbuseIPDB' %}{{ confianza_abuseipdb(t.puntuacion) }}{% else %}{{ t.puntuacion or '—' }}{% endif %}</td>
+      <td>{{ t.tipo_ioc or '—' }}{% if t.puerto_ioc %} (puerto {{ t.puerto_ioc }}){% endif %}</td><td>{{ motivo_celda(t) }}</td><td>{{ t.malware or '—' }}</td><td>{{ t.confianza or '—' }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% for t in ti if t.proveedor == 'AbuseIPDB' %}
+  <p class="abuseipdb">
+    <b>AbuseIPDB</b>: {{ confianza_abuseipdb(t.puntuacion) }}
+    {%- if t.reportes is number %} · {{ t.reportes }} reporte{{ '' if t.reportes == 1 else 's' }}{% if t.usuarios_reportan is number %} de {{ t.usuarios_reportan }} {{ termino('ti', 'usuarios que reportan') if t.usuarios_reportan != 1 else 'usuario' }}{% endif %}{% if t.dias_reportes %} en los últimos {{ t.dias_reportes }} días{% endif %}{% endif %}
+    {%- if t.ultimo_reporte %} · último reporte: {{ t.ultimo_reporte|ec }}{% endif %}
+    {%- if t.tipo_uso %} · uso: {{ termino('abuseipdb_uso', t.tipo_uso) }}{% endif %}
+    {%- if t.isp %} · ISP: {{ t.isp }}{% if t.dominio %} ({{ t.dominio }}){% endif %}{% endif %}
+    {%- if t.pais %} · país: {{ t.pais }}{% endif %}
+    {%- if t.lista_blanca %} · en la {{ termino('ti', 'lista blanca de AbuseIPDB') }}{% endif %}
+    {%- if t.tor %} · nodo de salida de Tor{% endif %}
+    {%- if t.categorias is defined %}
+    {%- set m = motivo_ti(t) %}
+    <br><b>Motivos de los reportes</b>
+    {%- if m.motivos %}{% if m.origen == 'evento' %}{% if t.reportes_recibidos %} <small>(en {{ t.reportes_recibidos }} reporte{{ '' if t.reportes_recibidos == 1 else 's' }}{% if t.reportes_recortados %}, el máximo que entrega AbuseIPDB{% endif %}; un reporte puede tener varias categorías)</small>{% endif %}{% else %} <small>(según la consulta más reciente de esta IP{% if t.consultado %}, del {{ t.consultado|ec }}{% endif %}; un reporte puede tener varias categorías)</small>{% endif %}:
+    {{ lista_motivos(m.motivos) }}
+    {%- elif m.pendiente %}: <i>todavía no disponibles</i>. <small>La consulta guardada de esta IP{% if t.consultado %} (del {{ t.consultado|ec }}){% endif %} es anterior a la versión que pide el motivo a AbuseIPDB (desde el 2026-10-17); se volverá a consultar cuando venza{% if t.vence_cache %} (el {{ t.vence_cache|ec }}){% endif %} y haya cupo.</small>
+    {%- else %}: AbuseIPDB no tiene reportes con categoría de esta IP en los últimos 30 días.
+    {%- endif %}
+    {%- endif %}
+    <br><small>{% if t.consultado_evento %}Consulta del {{ t.consultado_evento|ec }}, guardada con el evento. {% endif %}La confianza de abuso es de AbuseIPDB, no la prioridad de PEGASO.</small>
+  </p>
+  {% set comentarios = comentarios_abuseipdb(t.comentarios) %}
+  {% if comentarios %}
+  <details class="comentarios-terceros">
+    <summary>Últimos comentarios de quien reporta ({{ comentarios|length }}): texto de terceros, no verificado por PEGASO{% if t.consultado %} · consulta del {{ t.consultado|ec }}{% endif %}</summary>
+    <ul>
+      {% for c in comentarios %}<li><small>{{ c.hora|ec if c.hora else 'sin fecha' }}{% if c.categorias %} · {{ c.categorias|join(', ') }}{% endif %}{% if c.pais %} · desde {{ c.pais }}{% endif %}</small><br><span class="texto-terceros">{{ c.texto }}</span></li>{% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  {% endfor %}
+</section>
+{% endif %}
+
+<section>
+  <h2>Original (caja fuerte)</h2>
+  {% for o in originals %}
+    <p>{{ o.tipo }} · {{ o.referencia }} · recuperado {{ o.recuperado|ec }} por {{ o.recuperado_por }} ({{ o.metodo }})<br>
+       sha256 <code>{{ o.sha256 }}</code> · {% if o.verificado %}<span class="ok">comprobado: coincide con el texto guardado</span>{% else %}<span class="error">¡NO coincide!</span>{% endif %}</p>
+    <pre>{{ o.bonito }}</pre>
+  {% else %}
+    <p>Sin original guardado (solo se guardan los de eventos vinculados a un episodio).</p>
+  {% endfor %}
+</section>
+{% endblock %}

@@ -1,0 +1,14 @@
+# PEGASO: carga de IOC cada 6 horas (00:15, 06:15, 12:15 y 18:15, hora del servidor), con hasta 5 minutos de margen.
+# Persistent=true: si el servidor estuvo apagado a esa hora, la carga perdida se hace al arrancar.
+# Los IOC de ThreatFox vencen a las 48 h y los de URLhaus a las 24 h de cargarse: cada 6 h siempre quedan vigentes.
+[Unit]
+Description=PEGASO - carga de IOC cada 6 horas
+
+[Timer]
+OnCalendar=*-*-* 00/6:15:00
+RandomizedDelaySec=300
+Persistent=true
+Unit=pegaso-ti-feed.service
+
+[Install]
+WantedBy=timers.target

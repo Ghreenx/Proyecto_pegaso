@@ -1,0 +1,278 @@
+{
+  "name": "PEGASO - Ingest Candidate",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pegaso/candidate",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "8b27a77e-a30d-46ff-860e-12fb7135fd79",
+      "name": "Webhook",
+      "webhookId": "c3227f21-cff7-4fd0-a287-28773f95a1f8"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH envelope AS (\n    SELECT $1::jsonb AS payload\n),\nevent_data AS (\n    SELECT\n        CASE\n            WHEN jsonb_typeof(payload -> 'body') = 'object'\n                THEN payload -> 'body'\n            ELSE payload\n        END AS d\n    FROM envelope\n)\nINSERT INTO security_events (\n    source_event_id,\n    event_time,\n    schema_version,\n    event_class,\n    route,\n    route_reason,\n    source_type,\n    source_vendor,\n    source_product,\n    site,\n    sensor,\n    src_ip,\n    src_port,\n    dst_ip,\n    dst_port,\n    transport,\n    application,\n    direction,\n    dns_query,\n    detection_signature,\n    detection_category,\n    source_severity,\n    wazuh_alert_id,\n    wazuh_rule_id,\n    wazuh_level,\n    observables,\n    extensions,\n    raw_event,\n    status\n)\nSELECT\n    d #>> '{event,id}',\n    NULLIF(d #>> '{event,time}', '')::timestamptz,\n    d ->> 'schema_version',\n    d #>> '{event,class}',\n    d #>> '{routing,route}',\n    d #>> '{routing,reason}',\n    d #>> '{source,type}',\n    d #>> '{source,vendor}',\n    d #>> '{source,product}',\n    d #>> '{source,site}',\n    d #>> '{source,sensor}',\n    NULLIF(d #>> '{src,ip}', '')::inet,\n    NULLIF(d #>> '{src,port}', '')::integer,\n    NULLIF(d #>> '{dst,ip}', '')::inet,\n    NULLIF(d #>> '{dst,port}', '')::integer,\n    d #>> '{network,transport}',\n    d #>> '{network,application}',\n    d #>> '{network,direction}',\n    d #>> '{dns,query}',\n    d #>> '{detection,signature}',\n    d #>> '{detection,category}',\n    d #>> '{detection,source_severity}',\n    d #>> '{wazuh,alert_id}',\n    d #>> '{wazuh,rule_id}',\n    NULLIF(d #>> '{wazuh,level}', '')::integer,\n    COALESCE(d -> 'observables', '[]'::jsonb),\n    COALESCE(d -> 'extensions', '{}'::jsonb),\n    d,\n    'new'\nFROM event_data\nON CONFLICT (source_event_id) DO UPDATE\nSET source_event_id = EXCLUDED.source_event_id\nRETURNING\n    id,\n    source_event_id,\n    event_time,\n    route,\n    status;",
+        "options": {
+          "queryReplacement": "=={{ JSON.stringify($json) }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        224,
+        0
+      ],
+      "id": "3d95f768-b764-40c7-a269-b5e55c36ec0b",
+      "name": "Execute a SQL query",
+      "credentials": {
+        "postgres": {
+          "id": "Qzw5oP9xJiHgMFSQ",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH candidate AS (\n    SELECT\n        se.*,\n\n        /* =====================================================\n           CLAVE DE CORRELACIÓN\n           ===================================================== */\n        CASE\n            /* 1. Candidato DNS */\n            WHEN se.dns_query IS NOT NULL\n             AND se.src_ip IS NOT NULL\n            THEN\n                'dns:'\n                || host(se.src_ip)\n                || ':'\n                || lower(\n                    trim(\n                        trailing '.'\n                        FROM se.dns_query\n                    )\n                )\n\n            /* 2. Anomalía conductual */\n            WHEN se.event_class = 'behavioral_anomaly'\n             AND se.src_ip IS NOT NULL\n            THEN\n                'behavior:'\n                || host(se.src_ip)\n                || ':'\n                || COALESCE(\n                    NULLIF(\n                        se.extensions #>> '{behavioral,model}',\n                        ''\n                    ),\n                    'unknown'\n                )\n\n            /* 3. Candidato de red genérico */\n            WHEN se.src_ip IS NOT NULL\n             AND se.dst_ip IS NOT NULL\n             AND se.dst_port IS NOT NULL\n             AND se.transport IS NOT NULL\n            THEN\n                'flow:'\n                || host(se.src_ip)\n                || ':'\n                || host(se.dst_ip)\n                || ':'\n                || se.dst_port::text\n                || ':'\n                || lower(se.transport)\n\n            ELSE NULL\n        END AS correlation_key,\n\n\n        /* =====================================================\n           OBSERVABLE PRINCIPAL\n           ===================================================== */\n        CASE\n            WHEN se.dns_query IS NOT NULL\n            THEN\n                se.dns_query\n\n            WHEN se.event_class = 'behavioral_anomaly'\n            THEN\n                COALESCE(\n                    se.extensions #>> '{behavioral,model}',\n                    'behavioral_anomaly'\n                )\n\n            WHEN se.dst_ip IS NOT NULL\n             AND se.dst_port IS NOT NULL\n            THEN\n                host(se.dst_ip)\n                || ':'\n                || se.dst_port::text\n\n            ELSE NULL\n        END AS incident_observable,\n\n\n        /* =====================================================\n           RESUMEN DEL INCIDENTE\n           ===================================================== */\n        CASE\n            WHEN se.dns_query IS NOT NULL\n            THEN\n                'Consulta DNS potencialmente riesgosa detectada por '\n                || COALESCE(\n                    se.source_product,\n                    se.source_type,\n                    'fuente desconocida'\n                )\n\n            WHEN se.event_class = 'behavioral_anomaly'\n            THEN\n                'Anomalía de comportamiento de red detectada por '\n                || COALESCE(\n                    se.extensions #>> '{behavioral,model}',\n                    se.source_product,\n                    'módulo conductual'\n                )\n\n            ELSE\n                'Actividad de red potencialmente riesgosa detectada por '\n                || COALESCE(\n                    se.source_product,\n                    se.source_type,\n                    'fuente desconocida'\n                )\n                || COALESCE(\n                    ': ' || NULLIF(se.detection_signature, ''),\n                    ': ' || NULLIF(se.detection_category, ''),\n                    ''\n                )\n        END AS incident_summary\n\n    FROM security_events se\n\n    WHERE se.id = {{ $json.id }}\n\n      /* Solo candidate puede abrir o ampliar incidentes */\n      AND se.route = 'candidate'\n\n      AND (\n            /* DNS */\n            (\n                se.dns_query IS NOT NULL\n                AND se.src_ip IS NOT NULL\n            )\n\n            OR\n\n            /* Behavioral */\n            (\n                se.event_class = 'behavioral_anomaly'\n                AND se.src_ip IS NOT NULL\n            )\n\n            OR\n\n            /* Flujo genérico */\n            (\n                se.src_ip IS NOT NULL\n                AND se.dst_ip IS NOT NULL\n                AND se.dst_port IS NOT NULL\n                AND se.transport IS NOT NULL\n            )\n      )\n),\n\n\n/* =========================================================\n   BUSCAR EPISODIO EXISTENTE\n\n   Si el mismo correlation_key tuvo actividad dentro de\n   ±30 minutos respecto al último evento conocido,\n   se considera parte del mismo episodio.\n   ========================================================= */\nrecent_incident AS (\n    SELECT\n        i.id\n\n    FROM incidents i\n    CROSS JOIN candidate c\n\n    WHERE i.correlation_key = c.correlation_key\n\n      AND c.event_time BETWEEN\n            i.last_seen - INTERVAL '30 minutes'\n            AND\n            i.last_seen + INTERVAL '30 minutes'\n\n    ORDER BY\n        i.last_seen DESC\n\n    LIMIT 1\n),\n\n\n/* =========================================================\n   ACTUALIZAR EPISODIO EXISTENTE\n\n   IMPORTANTE:\n   también retornamos incident_key para que el SELECT final\n   no tenga que volver a consultar la tabla incidents.\n   ========================================================= */\nexisting_updated AS (\n    UPDATE incidents i\n\n    SET\n        first_seen = LEAST(\n            i.first_seen,\n            c.event_time\n        ),\n\n        last_seen = GREATEST(\n            i.last_seen,\n            c.event_time\n        ),\n\n        updated_at = NOW()\n\n    FROM candidate c\n    CROSS JOIN recent_incident r\n\n    WHERE i.id = r.id\n\n    RETURNING\n        i.id,\n        i.incident_key\n),\n\n\n/* =========================================================\n   CREAR NUEVO EPISODIO\n\n   Si no existe un episodio reciente, se crea uno nuevo.\n   ========================================================= */\nnew_incident AS (\n    INSERT INTO incidents (\n        incident_key,\n        correlation_key,\n        first_seen,\n        last_seen,\n        primary_src_ip,\n        primary_observable,\n        summary\n    )\n\n    SELECT\n        /*\n         * correlation_key = patrón estable\n         * incident_key    = episodio concreto\n         */\n        c.correlation_key\n        || ':'\n        || to_char(\n            c.event_time AT TIME ZONE 'UTC',\n            'YYYYMMDD\"T\"HH24MISS.US'\n        ),\n\n        c.correlation_key,\n\n        c.event_time,\n\n        c.event_time,\n\n        c.src_ip,\n\n        c.incident_observable,\n\n        c.incident_summary\n\n    FROM candidate c\n\n    WHERE NOT EXISTS (\n        SELECT 1\n        FROM recent_incident\n    )\n\n    ON CONFLICT (incident_key)\n    DO UPDATE SET\n\n        first_seen = LEAST(\n            incidents.first_seen,\n            EXCLUDED.first_seen\n        ),\n\n        last_seen = GREATEST(\n            incidents.last_seen,\n            EXCLUDED.last_seen\n        ),\n\n        updated_at = NOW()\n\n    RETURNING\n        id,\n        incident_key\n),\n\n\n/* =========================================================\n   INCIDENTE SELECCIONADO\n\n   Puede provenir de:\n   - un episodio ya existente\n   - un episodio recién creado\n\n   Este CTE conserva incident_key.\n   ========================================================= */\nselected_incident AS (\n    SELECT\n        id,\n        incident_key\n    FROM existing_updated\n\n    UNION ALL\n\n    SELECT\n        id,\n        incident_key\n    FROM new_incident\n),\n\n\n/* =========================================================\n   ENLAZAR EVENTO CANDIDATO\n   ========================================================= */\nlink_event AS (\n    INSERT INTO incident_events (\n        incident_id,\n        security_event_id,\n        relation_type,\n        relation_reason\n    )\n\n    SELECT\n        s.id,\n        c.id,\n        'candidate',\n\n        CASE\n            WHEN c.event_class = 'behavioral_anomaly'\n            THEN\n                'Anomalía conductual asociada al episodio activo'\n\n            WHEN c.dns_query IS NOT NULL\n            THEN\n                'Evento DNS candidato asociado al episodio activo'\n\n            ELSE\n                'Evento de red candidato asociado al episodio activo'\n        END\n\n    FROM selected_incident s\n    CROSS JOIN candidate c\n\n    ON CONFLICT (\n        incident_id,\n        security_event_id\n    )\n    DO UPDATE SET\n\n        relation_type =\n            EXCLUDED.relation_type,\n\n        relation_reason =\n            EXCLUDED.relation_reason\n\n    RETURNING\n        incident_id,\n        security_event_id\n)\n\n\n/* =========================================================\n   SALIDA PARA EL SIGUIENTE NODO DE N8N\n\n   IMPORTANTE:\n   ya NO hacemos JOIN contra la tabla incidents.\n\n   Usamos selected_incident directamente para que incluso\n   un incidente creado dentro de esta misma sentencia\n   produzca salida y n8n continúe hacia\n   \"Correlate Existing Context\".\n   ========================================================= */\nSELECT\n    l.incident_id,\n\n    l.security_event_id,\n\n    c.correlation_key,\n\n    s.incident_key,\n\n    'candidate' AS relation_type\n\nFROM link_event l\n\nJOIN selected_incident s\n  ON s.id = l.incident_id\n\nCROSS JOIN candidate c;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        464,
+        0
+      ],
+      "id": "23aeb6de-ddc5-4bfc-aeeb-d7c1dd10933a",
+      "name": "Create or Update Incident",
+      "credentials": {
+        "postgres": {
+          "id": "Qzw5oP9xJiHgMFSQ",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH candidate AS (\n    SELECT *\n    FROM security_events\n    WHERE id = {{ $json.security_event_id }}\n),\n\n/* =========================================================\n   NIVEL 1: CORROBORACION POR FLUJO EXACTO\n   ========================================================= */\nexact_matches AS (\n    SELECT\n        x.id AS context_event_id,\n\n        ABS(\n            EXTRACT(EPOCH FROM (\n                x.event_time - c.event_time\n            ))\n        ) AS delta_seconds,\n\n        'flow_exact' AS match_type\n\n    FROM candidate c\n\n    JOIN security_events x\n      ON x.route = 'context'\n\n     /* Debe ser otra fuente */\n     AND x.source_product IS DISTINCT FROM c.source_product\n\n     /* Mismo flujo */\n     AND x.src_ip = c.src_ip\n     AND x.src_port = c.src_port\n     AND x.dst_ip = c.dst_ip\n     AND x.dst_port = c.dst_port\n\n     /* Comparar protocolo cuando ambas fuentes lo conocen */\n     AND (\n            x.transport IS NULL\n            OR c.transport IS NULL\n            OR x.transport = c.transport\n         )\n\n     /* Puede haber llegado antes o después del candidate */\n     AND x.event_time BETWEEN\n            c.event_time - INTERVAL '10 seconds'\n            AND\n            c.event_time + INTERVAL '10 seconds'\n),\n\n/* =========================================================\n   NIVEL 2: FALLBACK DNS\n   Solo se usa si no hubo coincidencia exacta de flujo\n   ========================================================= */\ndns_fallback AS (\n    SELECT\n        x.id AS context_event_id,\n\n        ABS(\n            EXTRACT(EPOCH FROM (\n                x.event_time - c.event_time\n            ))\n        ) AS delta_seconds,\n\n        'dns_context' AS match_type\n\n    FROM candidate c\n\n    JOIN security_events x\n      ON x.route = 'context'\n     AND x.source_product IS DISTINCT FROM c.source_product\n     AND x.src_ip = c.src_ip\n     AND x.dns_query IS NOT NULL\n     AND c.dns_query IS NOT NULL\n     AND x.dns_query = c.dns_query\n\n     AND x.event_time BETWEEN\n            c.event_time - INTERVAL '5 minutes'\n            AND\n            c.event_time + INTERVAL '5 minutes'\n\n    WHERE NOT EXISTS (\n        SELECT 1\n        FROM exact_matches\n    )\n\n    ORDER BY\n        ABS(\n            EXTRACT(EPOCH FROM (\n                x.event_time - c.event_time\n            ))\n        )\n\n    LIMIT 1\n),\n\nmatches AS (\n    SELECT * FROM exact_matches\n\n    UNION ALL\n\n    SELECT * FROM dns_fallback\n),\n\nlinked AS (\n    INSERT INTO incident_events (\n        incident_id,\n        security_event_id,\n        relation_type,\n        relation_reason\n    )\n\n    SELECT\n        {{ $json.incident_id }}::bigint,\n        m.context_event_id,\n        'corroborating',\n\n        CASE\n            WHEN m.match_type = 'flow_exact'\n            THEN\n                'Corroboración multi-fuente por flujo: mismo origen, destino, puertos y ventana temporal'\n\n            ELSE\n                'Corroboración DNS: mismo host, dominio y ventana temporal'\n        END\n\n    FROM matches m\n\n    ON CONFLICT (incident_id, security_event_id)\n    DO UPDATE SET\n        relation_type = EXCLUDED.relation_type,\n        relation_reason = EXCLUDED.relation_reason\n\n    RETURNING\n        incident_id,\n        security_event_id\n)\n\nSELECT\n    l.incident_id,\n    l.security_event_id,\n    m.match_type,\n    ROUND(\n        m.delta_seconds::numeric,\n        3\n    ) AS delta_seconds,\n    'corroborating' AS relation_type\n\nFROM linked l\n\nJOIN matches m\n    ON m.context_event_id = l.security_event_id;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        768,
+        128
+      ],
+      "id": "53799f40-819a-49ef-b1da-8105a3e62d87",
+      "name": "Correlate Existing Context",
+      "credentials": {
+        "postgres": {
+          "id": "Qzw5oP9xJiHgMFSQ",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH base AS (\n    SELECT\n        i.id AS incident_id,\n        se.id AS security_event_id,\n        se.event_class,\n        se.source_product,\n        se.src_ip,\n        se.dst_ip,\n        se.dst_port,\n        se.transport,\n        se.dns_query,\n\n        /* =====================================================\n           TIPO DE INDICADOR\n           ===================================================== */\n        CASE\n            WHEN se.dns_query IS NOT NULL\n                THEN 'domain'\n\n            WHEN se.dst_ip IS NOT NULL\n             AND NOT (\n                    se.dst_ip << inet '10.0.0.0/8'\n                 OR se.dst_ip << inet '172.16.0.0/12'\n                 OR se.dst_ip << inet '192.168.0.0/16'\n                 OR se.dst_ip << inet '127.0.0.0/8'\n                 OR se.dst_ip << inet '169.254.0.0/16'\n                 OR se.dst_ip << inet '192.0.2.0/24'\n                 OR se.dst_ip << inet '198.51.100.0/24'\n                 OR se.dst_ip << inet '203.0.113.0/24'\n                 OR se.dst_ip << inet '224.0.0.0/4'\n                 OR se.dst_ip << inet '240.0.0.0/4'\n             )\n                THEN 'ip'\n\n            ELSE NULL\n        END AS indicator_type,\n\n        /* =====================================================\n           VALOR DEL INDICADOR\n           ===================================================== */\n        CASE\n            WHEN se.dns_query IS NOT NULL\n                THEN lower(\n                    trim(\n                        trailing '.'\n                        FROM se.dns_query\n                    )\n                )\n\n            WHEN se.dst_ip IS NOT NULL\n             AND NOT (\n                    se.dst_ip << inet '10.0.0.0/8'\n                 OR se.dst_ip << inet '172.16.0.0/12'\n                 OR se.dst_ip << inet '192.168.0.0/16'\n                 OR se.dst_ip << inet '127.0.0.0/8'\n                 OR se.dst_ip << inet '169.254.0.0/16'\n                 OR se.dst_ip << inet '192.0.2.0/24'\n                 OR se.dst_ip << inet '198.51.100.0/24'\n                 OR se.dst_ip << inet '203.0.113.0/24'\n                 OR se.dst_ip << inet '224.0.0.0/4'\n                 OR se.dst_ip << inet '240.0.0.0/4'\n             )\n                THEN host(se.dst_ip)\n\n            ELSE NULL\n        END AS indicator_value,\n\n        /* =====================================================\n           CACHE ABUSEIPDB\n\n           true = ya existe una consulta vigente para la IP.\n           ===================================================== */\n        CASE\n            WHEN se.dst_ip IS NULL\n                THEN false\n\n            ELSE EXISTS (\n                SELECT 1\n                FROM threat_intelligence ti\n\n                WHERE ti.indicator_type = 'ip'\n\n                  AND ti.indicator_value = host(se.dst_ip)\n\n                  AND lower(ti.provider) = 'abuseipdb'\n\n                  AND ti.expires_at IS NOT NULL\n\n                  AND ti.expires_at > NOW()\n            )\n        END AS abuseipdb_cache_found\n\n    FROM incidents i\n\n    JOIN security_events se\n        ON se.id = {{ $json.security_event_id }}\n\n    WHERE i.id = {{ $json.incident_id }}\n)\n\nSELECT\n    incident_id,\n    security_event_id,\n    event_class,\n    source_product,\n    src_ip,\n    dst_ip,\n    dst_port,\n    transport,\n    dns_query,\n    indicator_type,\n    indicator_value,\n    abuseipdb_cache_found,\n\n    /* =========================================================\n       DECISIÓN DE CONSULTA ABUSEIPDB\n       ========================================================= */\n    CASE\n\n        /* Ya fue enriquecido por Destination Discovery */\n        WHEN source_product = 'Destination Discovery'\n            THEN false\n\n        /* AbuseIPDB no trabaja con dominios */\n        WHEN dns_query IS NOT NULL\n            THEN false\n\n        /* No existe un indicador IP público utilizable */\n        WHEN indicator_type IS DISTINCT FROM 'ip'\n            THEN false\n\n        /* Ya tenemos AbuseIPDB vigente en PostgreSQL */\n        WHEN abuseipdb_cache_found = true\n            THEN false\n\n        /* IP pública sin cache vigente */\n        ELSE true\n\n    END AS abuseipdb_eligible\n\nFROM base;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        768,
+        -112
+      ],
+      "id": "a40a4510-f1e6-4c15-8556-393c42f83dad",
+      "name": "Prepare Threat Intelligence",
+      "credentials": {
+        "postgres": {
+          "id": "Qzw5oP9xJiHgMFSQ",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "5031692d-104a-498c-90a4-72db7d3f66a3",
+              "leftValue": "={{ $json.abuseipdb_eligible }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        992,
+        -320
+      ],
+      "id": "82c18f9e-b393-4498-8621-47a10298eecc",
+      "name": "AbuseIPDB Eligible"
+    },
+    {
+      "parameters": {
+        "method": "=GET",
+        "url": "https://api.abuseipdb.com/api/v2/check",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "ipAddress",
+              "value": "={{ $json.indicator_value }}"
+            },
+            {
+              "name": "maxAgeInDays",
+              "value": "30"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "key",
+              "value": "={{ $env.ABUSEIPDB_API_KEY }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1152,
+        -736
+      ],
+      "id": "896199c2-7c94-4c15-9a5a-aa2c6dac5b83",
+      "name": "Query AbuseIPDB"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH payload AS (\n    SELECT\n        '{{ JSON.stringify($json).replace(/'/g, \"''\") }}'::jsonb AS response\n),\n\nabuse_data AS (\n    SELECT\n        response,\n        response->'data' AS data\n    FROM payload\n)\n\nINSERT INTO threat_intelligence (\n    indicator_type,\n    indicator_value,\n    provider,\n    provider_score,\n    verdict,\n    metadata,\n    raw_response,\n    queried_at,\n    expires_at\n)\n\nSELECT\n    'ip',\n    data->>'ipAddress',\n    'AbuseIPDB',\n\n    NULLIF(data->>'abuseConfidenceScore', '')::numeric,\n\n    NULL,\n\n    jsonb_build_object(\n        'isPublic',\n            NULLIF(data->>'isPublic', '')::boolean,\n\n        'isWhitelisted',\n            NULLIF(data->>'isWhitelisted', '')::boolean,\n\n        'countryCode',\n            data->>'countryCode',\n\n        'usageType',\n            data->>'usageType',\n\n        'isp',\n            data->>'isp',\n\n        'domain',\n            data->>'domain',\n\n        'isTor',\n            NULLIF(data->>'isTor', '')::boolean,\n\n        'totalReports',\n            NULLIF(data->>'totalReports', '')::integer,\n\n        'numDistinctUsers',\n            NULLIF(data->>'numDistinctUsers', '')::integer,\n\n        'lastReportedAt',\n            data->>'lastReportedAt'\n    ),\n\n    response,\n\n    now(),\n    now() + interval '24 hours'\n\nFROM abuse_data\n\nWHERE data->>'ipAddress' IS NOT NULL\n\nON CONFLICT (\n    indicator_type,\n    indicator_value,\n    provider\n)\n\nDO UPDATE SET\n    provider_score = EXCLUDED.provider_score,\n    verdict = EXCLUDED.verdict,\n    metadata = EXCLUDED.metadata,\n    raw_response = EXCLUDED.raw_response,\n    queried_at = EXCLUDED.queried_at,\n    expires_at = EXCLUDED.expires_at,\n    updated_at = now()\n\nRETURNING\n    indicator_type,\n    indicator_value,\n    provider,\n    provider_score,\n    verdict,\n    queried_at,\n    expires_at;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        1456,
+        -736
+      ],
+      "id": "7205a54c-cae6-4b69-a652-57f075f3f308",
+      "name": "Store Threat Intelligence",
+      "credentials": {
+        "postgres": {
+          "id": "Qzw5oP9xJiHgMFSQ",
+          "name": "Postgres account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query": {
+      "main": [
+        [
+          {
+            "node": "Create or Update Incident",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create or Update Incident": {
+      "main": [
+        [
+          {
+            "node": "Prepare Threat Intelligence",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Correlate Existing Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Threat Intelligence": {
+      "main": [
+        [
+          {
+            "node": "AbuseIPDB Eligible",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AbuseIPDB Eligible": {
+      "main": [
+        [
+          {
+            "node": "Query AbuseIPDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query AbuseIPDB": {
+      "main": [
+        [
+          {
+            "node": "Store Threat Intelligence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "pinData": {}
+}

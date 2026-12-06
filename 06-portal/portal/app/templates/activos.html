@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block titulo %}Activos{% endblock %}
+{% block contenido %}
+{% set nombres = {'critical': 'crítica', 'high': 'alta', 'medium': 'media', 'low': 'baja'} %}
+<h1>Activos <small>{{ total }} en el inventario</small></h1>
+<form class="filtros" method="get" action="/activos">
+  <label>Criticidad
+    <select name="criticidad">
+      <option value="">Todas</option>
+      <option value="critical" {% if f.criticidad == 'critical' %}selected{% endif %}>crítica</option>
+      <option value="high" {% if f.criticidad == 'high' %}selected{% endif %}>alta</option>
+      <option value="medium" {% if f.criticidad == 'medium' %}selected{% endif %}>media</option>
+      <option value="low" {% if f.criticidad == 'low' %}selected{% endif %}>baja</option>
+    </select></label>
+  <label>Estado
+    <select name="activo">
+      <option value="1" {% if f.activo == '1' %}selected{% endif %}>Activos</option>
+      <option value="0" {% if f.activo == '0' %}selected{% endif %}>Inactivos</option>
+      <option value="" {% if f.activo == '' %}selected{% endif %}>Todos</option>
+    </select></label>
+  <label>Buscar <input name="q" value="{{ f.q }}" placeholder="IP o nombre"></label>
+  <button>Filtrar</button>
+  <a class="boton" href="/activos">Quitar filtros</a>
+</form>
+<table>
+  <thead><tr><th>IP</th><th>Nombre / host</th><th>Tipo</th><th>Servicio</th><th>Criticidad</th><th>Estado</th><th>Episodios</th><th>Último visto</th><th>Origen</th></tr></thead>
+  <tbody>
+  {% for a in rows %}
+    <tr>
+      <td>{{ a.ip }}</td>
+      <td>{{ a.nombre or a.hostname or '—' }}{% if a.nombre and a.hostname %}<br><small>{{ a.hostname }}</small>{% endif %}</td>
+      <td>{{ a.tipo or '—' }}</td>
+      <td>{{ a.servicio or '—' }}</td>
+      <td>{% if a.criticidad %}<span class="crit crit-{{ a.criticidad }}">{{ nombres.get(a.criticidad, a.criticidad) }}</span>{% else %}<small>sin definir</small>{% endif %}</td>
+      <td>{% if a.activo %}activo{% else %}<span class="error">inactivo</span>{% endif %}</td>
+      <td>{% if a.episodios %}<a href="/episodios?host={{ a.ip }}">{{ a.episodios }}</a>{% else %}0{% endif %}</td>
+      <td title="{{ a.ultimo|utc }}">{{ a.ultimo|ec if a.ultimo else '—' }}</td>
+      <td><small>{{ a.origen }}</small></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="9">No hay activos con esos filtros.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="nota">Inventario de activos (solo lectura). La criticidad influye en la prioridad (la regla A1 sube a Crítica la evidencia Alta en un activo crítico). Para editar el inventario, por ahora se hace en la base.</p>
+{% endblock %}

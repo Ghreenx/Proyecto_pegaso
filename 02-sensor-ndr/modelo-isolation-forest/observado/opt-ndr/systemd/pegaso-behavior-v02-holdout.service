@@ -1,0 +1,6 @@
+[Unit]
+Description=PEGASO Behavior v0.2 temporal holdout collector
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/ndr/collect_behavior_v02_holdout.py

@@ -1,0 +1,13 @@
+[Unit]
+Description=PEGASO Destination Discovery
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/pegaso
+ExecStart=/usr/bin/python3 /opt/pegaso/wazuh/pipeline/pegaso_destination_discovery.py
+
+[Install]
+WantedBy=multi-user.target

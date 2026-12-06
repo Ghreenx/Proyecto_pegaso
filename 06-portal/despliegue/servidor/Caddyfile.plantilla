@@ -1,0 +1,17 @@
+# PEGASO — HTTPS del portal del analista (Fase 5).
+# Certificado de la CA interna de Caddy para la IP del servidor (no hace falta DNS ni Internet).
+# Al entrar por IP el navegador no envía SNI: default_sni hace que Caddy entregue el certificado de esa IP.
+# Si más adelante se publica con un nombre DNS, se cambia la dirección por el nombre y se quita "tls internal".
+{
+	admin off
+	default_sni __PORTAL_IP__
+	skip_install_trust
+}
+
+https://__PORTAL_IP__ {
+	tls internal
+	encode gzip
+	# nombre del contenedor del portal en la red pegaso-portal-net (APP en instalar_portal.sh)
+	reverse_proxy pegaso-portal:8000
+	header -Server
+}

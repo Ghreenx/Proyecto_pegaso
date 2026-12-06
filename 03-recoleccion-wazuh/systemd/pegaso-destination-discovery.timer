@@ -1,0 +1,11 @@
+[Unit]
+Description=PEGASO Destination Discovery Timer
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+Unit=pegaso-destination-discovery.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

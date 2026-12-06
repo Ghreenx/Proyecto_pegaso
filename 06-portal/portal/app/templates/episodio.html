@@ -1,0 +1,245 @@
+{% extends "base.html" %}
+{% import "_ips.html" as ipsm %}
+{% block titulo %}Episodio {{ ep.episodio }}{% endblock %}
+{% block contenido %}
+<h1>Episodio {{ ep.episodio }} {{ nivel(ep.prioridad) }}
+  {% if ep.disposicion == 'actividad_autorizada' %}<span class="prueba">actividad autorizada</span>{% endif %}</h1>
+<p class="acciones-informe no-print">
+  <a class="boton" href="/episodios/{{ ep.episodio }}/pdf" target="_blank" rel="noopener" title="Informe individual en PDF, con IP y nombre del equipo (uso interno)">PDF</a>
+  <a class="boton secundario" href="/episodios/{{ ep.episodio }}/pdf?seudonimizado=1" target="_blank" rel="noopener" title="Mismo informe con las IP internas cambiadas por seudónimos, para compartir o para la tesis">PDF seudonimizado</a>
+</p>
+<p class="resumen">{{ ep.resumen or '' }}</p>
+<dl class="ficha">
+  <dt>Host</dt><dd>{{ ep.host or '—' }}{% if ep.nombre_activo %} · {{ ep.nombre_activo }} (criticidad {{ termino('criticidad', ep.criticidad_activo) }}){% else %} · activo no inventariado{% endif %}</dd>
+  <dt>Primero / último</dt><dd><span title="{{ ep.primero|utc }}">{{ ep.primero|ec }}</span> → <span title="{{ ep.ultimo|utc }}">{{ ep.ultimo|ec }}</span></dd>
+  <dt>Evidencias</dt><dd>{{ ep.eventos }} ({{ ep.base }} principales)</dd>
+  <dt>Estado del caso</dt><dd>{{ CASE_STATUS.get(ep.estado_caso, ep.estado_caso) }}{% if ep.estado_por %} · {{ ep.estado_por }}, <span title="{{ ep.estado_en|utc }}">{{ ep.estado_en|ec }}</span>{% endif %}</dd>
+  <dt>Etiqueta</dt><dd>{{ ep.etiqueta or 'sin etiqueta (desconocido)' }}</dd>
+</dl>
+
+<section>
+  <h2>Por qué tiene esta prioridad</h2>
+  <p>Política v1, reglas deterministas; evaluación {{ termino('evaluacion', ep.estado_evaluacion) }}{% if ep.evaluada_en %}, guardada el <span title="{{ ep.evaluada_en|utc }}">{{ ep.evaluada_en|ec }}</span>{% endif %}.</p>
+  <ul class="reglas">
+    {% for r in rules %}<li><b>{{ regla(r.regla, completa=true) }}</b>{% if r.nivel %} ({{ nivel(r.nivel) }}){% endif %}: {{ REGLAS[r.regla][1] if r.regla in REGLAS else r.descripcion }}
+      <br><small class="nota" title="Texto técnico de la política de prioridad v1">Política v1: {{ r.descripcion }}</small></li>{% else %}<li>Sin reglas guardadas.</li>{% endfor %}
+  </ul>
+  <p class="nota">¿Qué significa cada código? <a href="/ayuda#reglas">Ver la Ayuda</a>.</p>
+</section>
+
+<section>
+  <h2>Evaluación de la IA</h2>
+  <h3>Correspondencia con MITRE ATT&amp;CK</h3>
+  {% if attack %}
+  <p class="nota">Técnica derivada de las reglas de prioridad del episodio — no la inventa la IA; es una hipótesis fundamentada en la detección, no un incidente confirmado. La IA la explica en palabras sencillas en su evaluación.</p>
+  <ul class="mitre">
+    {% for t in attack %}<li><a href="https://attack.mitre.org/techniques/{{ t.technique_id|replace('.', '/') }}/" target="_blank" rel="noopener">{{ t.technique_id }}</a> · {{ t.technique_name }} <span class="tac">({{ t.tactic }})</span>{% if t.mitigation_id %} · mitigación {{ t.mitigation_id }} ({{ t.mitigation_name }}){% endif %} <small class="nota">— por la regla {{ t.por_regla }}</small></li>{% endfor %}
+  </ul>
+  {% else %}
+  <p class="nota"><b>No determinada.</b> La evidencia del episodio no basta para asignar una técnica MITRE ATT&amp;CK sin especular; asignar una aquí daría una clasificación sin respaldo.</p>
+  {% endif %}
+  {% for j in ai %}
+  <article class="ia">
+    {% set ej = j.validacion.ejecucion if j.validacion and j.validacion.ejecucion else none %}
+    <p><b>Trabajo {{ j.trabajo }}</b> · {{ j.version }} · {{ AI_STATUS.get(j.estado, j.estado) }}{% if j.terminado %} · <span title="{{ j.terminado|utc }}">{{ j.terminado|ec }}</span>{% endif %}
+       · analizó: {% if ej %}{{ AI_PROVIDERS.get(ej.proveedor, ej.proveedor) }} ({{ ej.modelo or '—' }}){% else %}{{ j.modelo }}{% endif %}
+       {% if j.estado_validacion %} · validación: {{ VALIDATION_STATUS.get(j.estado_validacion, j.estado_validacion) }}{% endif %}
+       · revisión: {% if j.revision %}<b>{{ AI_DECISIONS.get(j.revision) }}</b> ({{ j.revisado_por }}, {{ j.revisado_en|ec }}){% elif j.estado == 'completed' %}<span class="pendiente">sin revisar</span>{% else %}—{% endif %}</p>
+    {% if ej and ej.motivo_respaldo %}<p class="nota-ia">Groq no hizo este análisis y lo hizo el modelo local. Motivo: {{ ej.motivo_respaldo }}</p>{% endif %}
+    {% if j.analisis and j.analisis.resumen %}
+      {# formato v0.6 (Groq): más completo y para el analista #}
+      {% set a = j.analisis %}
+      <h4>Análisis técnico</h4>
+      <p>{{ a.resumen }}</p>
+      <h4>Justificación de la prioridad</h4>
+      <p>{{ a.por_que_esta_prioridad }}</p>
+      {% if a.tecnica_attack %}<p>{{ a.tecnica_attack }}</p>{% endif %}
+      {% if a.cronologia %}<h4>Qué pasó, en orden</h4>
+      <table class="cronologia"><tbody>{% for h in a.cronologia %}<tr><td>{{ h.hora }}</td><td>{{ h.hecho }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+      {% if a.hipotesis %}<h4>Hipótesis</h4><p class="nota">Posibilidades, no conclusiones.</p>
+      <ul>{% for h in a.hipotesis|sort(attribute='tipo', reverse=true) %}
+        <li><b>{{ 'Maliciosa' if h.tipo == 'maliciosa' else 'Benigna' }}:</b> {{ h.explicacion }}
+          {% if h.a_favor %}<br>A favor: {% for e in h.a_favor %}<a href="/eventos/{{ e }}">{{ e }}</a> {% endfor %}{% endif %}
+          {% if h.en_contra %}<br>En contra: {% for e in h.en_contra %}<a href="/eventos/{{ e }}">{{ e }}</a> {% endfor %}{% endif %}</li>
+      {% endfor %}</ul>{% endif %}
+      {% if a.que_revisar %}<h4>Qué revisar</h4><ul>{% for c in a.que_revisar %}<li><b>{{ AI_WHERE.get(c.donde, c.donde) }}:</b> {{ c.que }}</li>{% endfor %}</ul>{% endif %}
+      {% if a.acciones_recomendadas %}<h4>Recomendación de respuesta</h4><ul>{% for v in a.acciones_recomendadas %}<li>{{ v }}</li>{% endfor %}</ul>{% endif %}
+      {% if a.falta_informacion %}<h4>Limitaciones del análisis</h4><ul>{% for v in a.falta_informacion %}<li>{{ v }}</li>{% endfor %}</ul>{% endif %}
+      <p><b>Confianza del análisis:</b> {{ AI_CONFIDENCE.get(a.confianza, a.confianza) }} (en el análisis, no probabilidad de ataque)</p>
+      {% if a.evidence_ids %}<h4>Evidencia de referencia</h4><p>{% for e in a.evidence_ids %}<a href="/eventos/{{ e }}">{{ e }}</a> {% endfor %}</p>{% endif %}
+    {% elif j.analisis %}
+      {% if j.analisis.summary %}<h4>Análisis técnico</h4><p>{{ j.analisis.summary }}</p>{% endif %}
+      {% if j.analisis.priority_explanation %}<h4>Justificación de la prioridad</h4><p>{{ j.analisis.priority_explanation }}</p>{% endif %}
+      {% if j.analisis.assessment %}<h4>Evaluación</h4><p>{{ j.analisis.assessment }}</p>{% endif %}
+      {% if j.analisis.verification %}<h4>Qué revisar</h4><ul>{% for v in j.analisis.verification %}<li>{{ v }}</li>{% endfor %}</ul>{% endif %}
+      {% if j.analisis.recommended_actions %}<h4>Recomendación de respuesta</h4><ul>{% for v in j.analisis.recommended_actions %}<li>{{ v }}</li>{% endfor %}</ul>{% endif %}
+      {% if j.analisis.limitations %}<h4>Limitaciones del análisis</h4><ul>{% for v in j.analisis.limitations %}<li>{{ v }}</li>{% endfor %}</ul>{% endif %}
+      {% if j.analisis.evidence_ids %}<h4>Evidencia de referencia</h4><p>{% for e in j.analisis.evidence_ids %}<a href="/eventos/{{ e }}">{{ e }}</a> {% endfor %}</p>{% endif %}
+    {% endif %}
+    {# CBR: casos pasados parecidos que se recuperaron para este análisis #}
+    {% set jcasos = casos|selectattr('trabajo', 'equalto', j.trabajo)|list %}
+    {% if jcasos %}
+    <details class="casos">
+      <summary>Casos parecidos usados por el razonamiento ({{ jcasos|length }})</summary>
+      {% for k in jcasos %}
+      <div class="caso">
+        <p><a href="/episodios/{{ k.caso }}">Episodio {{ k.caso }}</a> {{ nivel(k.caso_prioridad) }}
+           · parecido {{ (k.puntaje * 100)|round|int }}%
+           {% if (j.trabajo, k.caso) in citados %}<span class="prueba">citado por la IA</span>{% endif %}</p>
+        {% if k.caso_resumen %}<p class="nota">{{ k.caso_resumen }}</p>{% endif %}
+        {% if k.caso_conclusion %}<p><b>Conclusión:</b> {{ CONCLUSIONS.get(k.caso_conclusion, k.caso_conclusion) }}</p>{% endif %}
+        {% if k.caso_accion %}<p><b>Acción que se tomó:</b> {{ ACTION_TYPES.get(k.caso_accion, k.caso_accion) }}{% if k.caso_accion_detalle %} — {{ k.caso_accion_detalle }}{% endif %}</p>{% endif %}
+        {% if k.atributos %}<p class="nota">Coincide en: {% for atr, val in k.atributos.items() if val and val > 0 %}{{ atr.replace('_', ' ') }} ({{ (val * 100)|round|int }}%) {% endfor %}</p>{% endif %}
+        {% if user.perfil == 'analista' %}
+          {% if k.marcado_util is none %}
+          <form class="mini" method="post" action="/ia/{{ j.trabajo }}/caso/{{ k.caso }}/util">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="episodio" value="{{ ep.episodio }}">
+            ¿Te sirvió este caso? <input name="nota" placeholder="Nota (opcional)">
+            <button name="util" value="si">Sí</button><button name="util" value="no">No</button>
+          </form>
+          {% else %}<p class="nota">Marcado {{ 'útil' if k.marcado_util else 'no útil' }} por {{ k.util_por }}.</p>{% endif %}
+        {% endif %}
+      </div>
+      {% endfor %}
+    </details>
+    {% endif %}
+    {% if j.validacion and j.validacion.content_flags %}<p class="avisos-ia"><b>Avisos de la validación:</b> {% for fl in j.validacion.content_flags %}<span title="{{ fl.explanation or fl.code }}{% if fl.excerpts %}: {{ fl.excerpts|join(', ') }}{% endif %}">{{ AI_FLAGS.get(fl.code, fl.code) }}</span>{% if not loop.last %}; {% endif %}{% endfor %}</p>{% endif %}
+    {% if j.error %}<p class="error">Error: {{ j.error }}</p>{% endif %}
+    {% if j.correccion %}<p><b>Corrección del analista:</b> {{ j.correccion.priority_explanation or '' }} {{ j.correccion.summary or '' }}</p>{% endif %}
+    {% if user.perfil == 'analista' and j.estado == 'completed' %}
+    <form class="accion" method="post" action="/ia/{{ j.trabajo }}/revision">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="episodio" value="{{ ep.episodio }}">
+      <select name="decision">{% for k, v in AI_DECISIONS.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
+      <input name="motivo" placeholder="Motivo (obligatorio)" required>
+      <input name="explicacion" placeholder="Explicación de la prioridad corregida (opcional)">
+      <input name="resumen" placeholder="Resumen corregido (opcional)">
+      <button>Guardar revisión</button>
+    </form>
+    {% endif %}
+  </article>
+  {% else %}
+  <p>Sin evaluación de la IA. {% if ep.nivel < 2 %}Los episodios P1, P0 e INDETERMINADO no se analizan solos (análisis a petición: etapa 2).{% endif %}</p>
+  {% endfor %}
+</section>
+
+{% if user.perfil == 'analista' %}
+<section class="decisiones">
+  <h2>Decisiones del analista</h2>
+  <form class="accion" method="post" action="/episodios/{{ ep.episodio }}/estado">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <b>Estado del caso</b>
+    <select name="estado">{% for k, v in CASE_STATUS.items() %}<option value="{{ k }}" {% if k == ep.estado_caso %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+    <input name="motivo" placeholder="Motivo (obligatorio para resolver, cerrar o reabrir)">
+    <button>Cambiar estado</button>
+  </form>
+  <form class="accion" method="post" action="/episodios/{{ ep.episodio }}/conclusion">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <b>Conclusión</b>
+    <select name="clasificacion">{% for k, v in CONCLUSIONS.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
+    <input name="eventos" placeholder="Eventos citados (ej.: 1052, 1053)">
+    <textarea name="texto" rows="3" placeholder="Conclusión (obligatoria)" required></textarea>
+    <button>Guardar conclusión</button>
+  </form>
+  <form class="accion" method="post" action="/episodios/{{ ep.episodio }}/accion">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <b>Acción tomada</b>
+    <select name="tipo">{% for k, v in ACTION_TYPES.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
+    <input name="detalle" placeholder="Detalle (obligatorio; una acción ya realizada)" required>
+    <button>Registrar acción</button>
+  </form>
+</section>
+{% endif %}
+
+<section>
+  <h2>Evidencia{% if ep.eventos > evidence_max %} <small>(se muestran {{ evidence_max }} de {{ ep.eventos }}: primero la base y el nivel más alto)</small>{% endif %}</h2>
+  <table>
+    <thead><tr><th>Evento</th><th>Papel</th><th>Vínculo</th><th>Regla v1</th><th>Hora</th><th>Fuente</th><th>Origen → destino</th><th>Acción</th><th>Detección</th><th>Original</th><th>Decisión</th></tr></thead>
+    <tbody>
+    {% for e in evidence %}
+      <tr>
+        <td><a href="/eventos/{{ e.evento }}">{{ e.evento }}</a></td>
+        <td>{{ termino('papel', e.papel) }}</td>
+        <td>{% if e.base_asociacion %}{{ termino('base', e.base_asociacion) }}{% else %}{{ termino('relacion', e.relacion) }}{% endif %}{% if e.clase_vinculo %}<br><small>{{ termino('vinculo', e.clase_vinculo) }}</small>{% endif %}</td>
+        <td>{% if e.regla %}{{ regla(e.regla) }} ({{ e.nivel or 'INDET.' }}){% if e.resultado %}<br><small>{{ e.resultado }}</small>{% endif %}{% else %}—{% endif %}</td>
+        <td title="{{ e.hora|utc }}">{{ e.hora|ec }}</td>
+        <td>{{ termino('fuente', e.fuente) }}</td>
+        <td>{{ e.origen_ip or '—' }}{% if e.origen_puerto %}:{{ e.origen_puerto }}{% endif %}{{ ipsm.etiquetas(ipdata, e.origen_ip) }} → {{ e.destino_ip or '—' }}{% if e.destino_puerto %}:{{ e.destino_puerto }}{% endif %}{{ ipsm.etiquetas(ipdata, e.destino_ip) }}</td>
+        <td>{{ termino('accion', e.accion) }}</td>
+        <td>{{ e.virus or e.firma or e.dominio or ('anomalía ' ~ e.anomalia if e.anomalia else '—') }}</td>
+        <td>{% if e.tiene_original %}sí{% else %}—{% endif %}</td>
+        <td>{% if e.decision %}{{ LINK_DECISIONS.get(e.decision, e.decision) }} ({{ e.decidido_por }}){% endif %}
+          {% if user.perfil == 'analista' %}
+          <form class="mini" method="post" action="/vinculos/{{ e.vinculo }}/decision">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="episodio" value="{{ ep.episodio }}">
+            <select name="decision">{% for k, v in LINK_DECISIONS.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
+            <input name="motivo" placeholder="Motivo" required><button>OK</button>
+          </form>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Relaciones con otros episodios</h2>
+  <p><small>Validar una relación no es confirmar una amenaza. Elige qué confirmas: una <b>asociación contextual</b>
+  (mismo activo y tiempo), una <b>relación técnica</b> (comunicación o sesión compartida) o una
+  <b>corroboración de seguridad</b> (evidencia independiente que respalda una hipótesis). Solo la corroboración,
+  sobre una relación técnica con un episodio IDS/TI de prioridad alta, puede elevar la prioridad.</small></p>
+  {% if relations %}
+  <table>
+    <thead><tr><th>Episodio</th><th>Tipo / nivel</th><th>Fundamento y límites</th><th>Estado</th><th>Decisión</th></tr></thead>
+    <tbody>
+    {% for r in relations %}
+      <tr>
+        <td><a href="/episodios/{{ r.otro_episodio }}">{{ r.otro_episodio }}</a>{% if r.otro_prioridad %}<br><small>{{ r.otro_prioridad }}</small>{% endif %}</td>
+        <td>{{ termino('relacion_episodios', r.tipo) }}{% if r.nivel %}<br><small>{{ NIVEL_RELACION.get(r.nivel, r.nivel) }}</small>{% endif %}</td>
+        <td>{% if r.fundamento %}<small>{{ r.fundamento }}</small>{% endif %}{% if r.limitaciones %}<br><small><em>{{ r.limitaciones }}</em></small>{% endif %}</td>
+        <td>{{ termino('estado_relacion', r.estado) }}{% if r.alcance %} · {{ RELATION_SCOPES.get(r.alcance, r.alcance) }}{% endif %}{% if r.decidido_por %}<br><small>({{ r.decidido_por }})</small>{% endif %}</td>
+        <td>{% if user.perfil == 'analista' %}
+          <form class="mini" method="post" action="/relaciones/{{ r.relacion }}/decision">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="episodio" value="{{ ep.episodio }}">
+            <select name="decision">{% for k, v in RELATION_DECISIONS.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
+            <select name="alcance" aria-label="Alcance (al validar)">
+              <option value="">— alcance (al validar) —</option>
+              <option value="contextual">{{ RELATION_SCOPES['contextual'] }}</option>
+              <option value="technical">{{ RELATION_SCOPES['technical'] }}</option>
+              {% if r.corroboracion_posible %}<option value="corroboration">{{ RELATION_SCOPES['corroboration'] }}</option>{% endif %}
+            </select>
+            <input name="motivo" placeholder="Motivo" required><button>OK</button>
+          </form>
+          {% if not r.corroboracion_posible %}<small><em>Corroboración no disponible: requiere relación técnica y un episodio IDS/TI ≥ P2 enfrente.</em></small>{% endif %}
+          {% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>Sin relaciones.</p>{% endif %}
+</section>
+
+{% if acciones %}
+<section>
+  <h2>Acciones tomadas</h2>
+  <table>
+    <thead><tr><th>Cuándo</th><th>Acción</th><th>Detalle</th><th>Quién</th></tr></thead>
+    <tbody>
+    {% for a in acciones %}
+      <tr><td title="{{ a.cuando|utc }}">{{ a.cuando|ec }}</td><td>{{ ACTION_TYPES.get(a.tipo, a.tipo) }}</td><td>{{ a.detalle }}</td><td>{{ a.analista }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<section>
+  <h2>Historial</h2>
+  <table>
+    <thead><tr><th>Cuándo</th><th>Qué</th><th>Detalle</th><th>Quién</th></tr></thead>
+    <tbody>
+    {% for h in history %}
+      <tr><td title="{{ h.cuando|utc }}">{{ h.cuando|ec }}</td><td>{{ h.tipo }}: {{ h.que }}</td><td>{{ h.detalle or '' }}</td><td>{{ h.quien }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

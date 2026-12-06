@@ -1,0 +1,13 @@
+# PEGASO: carga de IOC de ThreatFox (últimos 7 días) y URLhaus (recent.json) en threat_intelligence.
+# Solo añade o actualiza (UPSERT); nunca borra. La clave ABUSECH_AUTH_KEY se lee de /opt/pegaso-n8n/.env.
+# Lo lanza pegaso-ti-feed.timer cada 6 horas; flock impide dos cargas a la vez. Registro: journalctl -u pegaso-ti-feed
+[Unit]
+Description=PEGASO - carga de IOC de ThreatFox y URLhaus
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flock -n /run/pegaso-ti-feed.lock /usr/bin/python3 /opt/pegaso-ti/pegaso_ti_feed_manager.py --env /opt/pegaso-n8n/.env --days 7
+TimeoutStartSec=900
+Nice=10

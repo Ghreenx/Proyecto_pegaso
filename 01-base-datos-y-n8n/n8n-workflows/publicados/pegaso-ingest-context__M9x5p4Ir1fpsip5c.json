@@ -1,0 +1,116 @@
+{
+  "name": "PEGASO - Ingest Context",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pegaso/context",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "cfb19fd4-cffd-4da3-8ee2-f19c3c5a54ea",
+      "name": "Webhook",
+      "webhookId": "6c315b3e-5d24-471a-9f6f-5fda7a6acc98"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH envelope AS (\n    SELECT $1::jsonb AS payload\n),\nevent_data AS (\n    SELECT\n        CASE\n            WHEN jsonb_typeof(payload -> 'body') = 'object'\n                THEN payload -> 'body'\n            ELSE payload\n        END AS d\n    FROM envelope\n)\nINSERT INTO security_events (\n    source_event_id,\n    event_time,\n    schema_version,\n    event_class,\n    route,\n    route_reason,\n    source_type,\n    source_vendor,\n    source_product,\n    site,\n    sensor,\n    src_ip,\n    src_port,\n    dst_ip,\n    dst_port,\n    transport,\n    application,\n    direction,\n    dns_query,\n    detection_signature,\n    detection_category,\n    source_severity,\n    wazuh_alert_id,\n    wazuh_rule_id,\n    wazuh_level,\n    observables,\n    extensions,\n    raw_event,\n    community_id,\n    status\n)\nSELECT\n    d #>> '{event,id}',\n    NULLIF(d #>> '{event,time}', '')::timestamptz,\n    d ->> 'schema_version',\n    d #>> '{event,class}',\n    d #>> '{routing,route}',\n    d #>> '{routing,reason}',\n    d #>> '{source,type}',\n    d #>> '{source,vendor}',\n    d #>> '{source,product}',\n    d #>> '{source,site}',\n    d #>> '{source,sensor}',\n    NULLIF(d #>> '{src,ip}', '')::inet,\n    NULLIF(d #>> '{src,port}', '')::integer,\n    NULLIF(d #>> '{dst,ip}', '')::inet,\n    NULLIF(d #>> '{dst,port}', '')::integer,\n    d #>> '{network,transport}',\n    d #>> '{network,application}',\n    d #>> '{network,direction}',\n    d #>> '{dns,query}',\n    d #>> '{detection,signature}',\n    d #>> '{detection,category}',\n    d #>> '{detection,source_severity}',\n    d #>> '{wazuh,alert_id}',\n    d #>> '{wazuh,rule_id}',\n    NULLIF(d #>> '{wazuh,level}', '')::integer,\n    COALESCE(d -> 'observables', '[]'::jsonb),\n    COALESCE(d -> 'extensions', '{}'::jsonb),\n    d,\n    d #>> '{network,community_id}',\n    'new'\nFROM event_data\nON CONFLICT (source_event_id) DO UPDATE\nSET source_event_id = EXCLUDED.source_event_id\nRETURNING\n    id,\n    source_event_id,\n    event_time,\n    route,\n    status;",
+        "options": {
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        512,
+        -16
+      ],
+      "id": "e84d97a0-fb8a-406d-ae76-e7a0b671f36b",
+      "name": "Execute a SQL query",
+      "credentials": {
+        "postgres": {
+          "id": "Qzw5oP9xJiHgMFSQ",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "/* PEGASO - Ingest Context - \"Correlate Context\" - wf-2b-v1 (2026-10-15)\n   Igual que la versión publicada; el vínculo se guarda además clasificado (006). */\nWITH ctx AS (\n    SELECT *\n    FROM security_events\n    WHERE id = {{ $json.id }}\n),\n\nmatches AS (\n\n    /* =====================================================\n       NIVEL 1 - CORROBORACION EXACTA POR FLUJO\n       ===================================================== */\n    SELECT\n        ie.incident_id,\n        ctx.id AS security_event_id,\n        c.id AS candidate_event_id,\n        1 AS match_rank,\n\n        ABS(\n            EXTRACT(EPOCH FROM (\n                ctx.event_time - c.event_time\n            ))\n        ) AS delta_seconds,\n\n        'flow_exact' AS match_type\n\n    FROM ctx\n\n    JOIN security_events c\n      ON c.route = 'candidate'\n\n    JOIN incident_events ie\n      ON ie.security_event_id = c.id\n     AND ie.relation_type = 'candidate'\n\n    WHERE ctx.route = 'context'\n\n      /* Deben ser fuentes distintas */\n      AND ctx.source_product IS DISTINCT FROM c.source_product\n\n      /* Mismo flujo */\n      AND ctx.src_ip = c.src_ip\n      AND ctx.src_port = c.src_port\n      AND ctx.dst_ip = c.dst_ip\n      AND ctx.dst_port = c.dst_port\n\n      /* Comparar protocolo cuando ambas fuentes lo conocen */\n      AND (\n            ctx.transport IS NULL\n            OR c.transport IS NULL\n            OR ctx.transport = c.transport\n          )\n\n      /* Ventana estricta */\n      AND ctx.event_time BETWEEN\n            c.event_time - INTERVAL '10 seconds'\n            AND\n            c.event_time + INTERVAL '10 seconds'\n\n\n    UNION ALL\n\n\n    /* =====================================================\n       NIVEL 2 - CORRELACION DNS EXISTENTE\n       ===================================================== */\n    SELECT\n        ie.incident_id,\n        ctx.id AS security_event_id,\n        c.id AS candidate_event_id,\n        2 AS match_rank,\n\n        ABS(\n            EXTRACT(EPOCH FROM (\n                ctx.event_time - c.event_time\n            ))\n        ) AS delta_seconds,\n\n        'dns_context' AS match_type\n\n    FROM ctx\n\n    JOIN security_events c\n      ON c.route = 'candidate'\n\n    JOIN incident_events ie\n      ON ie.security_event_id = c.id\n     AND ie.relation_type = 'candidate'\n\n    WHERE ctx.route = 'context'\n      AND ctx.source_product IS DISTINCT FROM c.source_product\n\n      AND ctx.src_ip = c.src_ip\n\n      AND ctx.dns_query IS NOT NULL\n      AND c.dns_query IS NOT NULL\n      AND ctx.dns_query = c.dns_query\n\n      AND ctx.event_time BETWEEN\n            c.event_time - INTERVAL '5 minutes'\n            AND\n            c.event_time + INTERVAL '5 minutes'\n),\n\nbest_match AS (\n    SELECT *\n    FROM matches\n    ORDER BY\n        match_rank,\n        delta_seconds\n    LIMIT 1\n),\n\nlinked AS (\n    INSERT INTO incident_events (\n        incident_id,\n        security_event_id,\n        relation_type,\n        relation_reason,\n        association_basis,\n        link_class,\n        evidence_role,\n        method,\n        method_version,\n        match_details,\n        created_by,\n        classification_source,\n        classified_at\n    )\n\n    SELECT\n        incident_id,\n        security_event_id,\n        'corroborating',\n\n        CASE\n            WHEN match_type = 'flow_exact'\n            THEN\n                'Corroboración multi-fuente por flujo: mismo origen, destino, puertos y ventana temporal'\n\n            WHEN match_type = 'dns_context'\n            THEN\n                'Corroboración DNS: mismo host, dominio y ventana temporal'\n        END,\n\n        CASE WHEN match_type = 'flow_exact' THEN 'flow_exact' ELSE 'dns_same_domain' END,\n        CASE WHEN match_type = 'flow_exact' THEN 'technical_correlation' ELSE 'temporal_coincidence' END,\n        CASE WHEN match_type = 'flow_exact' THEN 'support' ELSE 'context' END,\n        'ingest_context/correlate_context',\n        'wf-2b-v1',\n        jsonb_build_object(\n            'match_type', match_type,\n            'delta_seconds', ROUND(delta_seconds::numeric, 3),\n            'candidate_event_id', candidate_event_id\n        ),\n        'system:n8n:M9x5p4Ir1fpsip5c',\n        'workflow',\n        NOW()\n\n    FROM best_match\n\n    ON CONFLICT (incident_id, security_event_id)\n    DO UPDATE SET\n        relation_type         = EXCLUDED.relation_type,\n        relation_reason       = EXCLUDED.relation_reason,\n        association_basis     = EXCLUDED.association_basis,\n        link_class            = EXCLUDED.link_class,\n        evidence_role         = EXCLUDED.evidence_role,\n        method                = EXCLUDED.method,\n        method_version        = EXCLUDED.method_version,\n        match_details         = EXCLUDED.match_details,\n        created_by            = EXCLUDED.created_by,\n        classification_source = EXCLUDED.classification_source,\n        classified_at         = EXCLUDED.classified_at\n\n    RETURNING\n        incident_id,\n        security_event_id\n)\n\nSELECT\n    l.incident_id,\n    l.security_event_id,\n    b.candidate_event_id,\n    b.match_type,\n    ROUND(b.delta_seconds::numeric, 3) AS delta_seconds,\n    'corroborating' AS relation_type\n\nFROM linked l\nJOIN best_match b\n    ON b.incident_id = l.incident_id\n   AND b.security_event_id = l.security_event_id;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        736,
+        -16
+      ],
+      "id": "c697cd69-2cea-49af-9fbd-1ff9855b9234",
+      "name": "Correlate Context",
+      "credentials": {
+        "postgres": {
+          "id": "Qzw5oP9xJiHgMFSQ",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const event = $json.body ?? $json;\nconst allowed = [\"context\"];\nif (!allowed.includes(event.routing?.route)) throw new Error('Ruta de evento no válida para este receptor.');\nreturn {json:$json};"
+      },
+      "id": "99eb439c-3682-4a85-b100-93755561438f",
+      "name": "Validate Input Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        256,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Input Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query": {
+      "main": [
+        [
+          {
+            "node": "Correlate Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Input Route": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "pinData": {}
+}

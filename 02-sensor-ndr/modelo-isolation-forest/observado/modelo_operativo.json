@@ -1,0 +1,45 @@
+{
+  "captured_at": "2026-10-15T06:29Z",
+  "host": "sensor (SENSOR)",
+  "artifact": "/opt/ndr/isolation_forest_p5.joblib",
+  "sha256": "73c4b3d5abb0bbdd12f892c24d5d7624b41670be2b959928a5bee3cd322d0232",
+  "size_bytes": 1141925,
+  "modified": "2026-10-07T19:16 (hora local -05)",
+  "payload_keys": [
+    "model",
+    "features"
+  ],
+  "features": [
+    "connection_count",
+    "unique_dst_ips",
+    "unique_dst_ports",
+    "unique_p5_dst_ips",
+    "unique_external_dst_ips",
+    "p5_connections",
+    "external_connections",
+    "tcp_s0_count",
+    "p5_tcp_s0_count",
+    "unique_p5_s0_dst_ips",
+    "unique_p5_s0_dst_ports",
+    "external_tcp_s0_count",
+    "bytes_out",
+    "bytes_in",
+    "packets_out",
+    "packets_in"
+  ],
+  "params": {
+    "bootstrap": "False",
+    "contamination": "auto",
+    "max_features": "1.0",
+    "max_samples": "auto",
+    "n_estimators": "200",
+    "n_jobs": "-1",
+    "random_state": "42",
+    "verbose": "0",
+    "warm_start": "False"
+  },
+  "offset": -0.5,
+  "trained_by": "ndr/train_iforest.py (idéntico al desplegado, salvo salto de línea final)",
+  "scheduled_by": "pegaso-ndr.timer cada 5 min -> build_features.py, score_iforest.py, build_behavioral_evidence.py",
+  "note": "El binario no se versiona en Git (*.joblib en .gitignore). Debe respaldarse aparte junto con este hash. El candidato v02 (/opt/ndr/models/behavior_structural_v02_candidate, 12 features) y el v0.3 end-time no están en uso operativo."
+}

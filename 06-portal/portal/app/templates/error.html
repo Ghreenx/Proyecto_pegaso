@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block titulo %}Aviso{% endblock %}
+{% block contenido %}
+<section class="caja-entrar">
+  <h1>{% if codigo == 404 %}No encontrado{% elif codigo == 403 %}Sin permiso{% else %}Aviso{% endif %}</h1>
+  <p>{{ mensaje }}</p>
+  <p><a href="/">Volver al inicio</a></p>
+</section>
+{% endblock %}

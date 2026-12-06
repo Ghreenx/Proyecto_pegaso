@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block titulo %}Inicio{% endblock %}
+{% macro barras(datos) -%}
+{%- set maxn = (datos | map(attribute='n') | max) if datos else 0 -%}
+{%- if datos -%}
+<svg class="barras" viewBox="0 0 {{ datos|length * 14 }} 100" preserveAspectRatio="none" role="img" aria-label="Barras por día">
+  {% for d in datos %}<rect x="{{ loop.index0 * 14 + 1 }}" y="{{ (100 - (96 * d.n / maxn)) if maxn else 100 }}" width="12" height="{{ (96 * d.n / maxn) if maxn else 0 }}"><title>{{ d.dia }}: {{ d.n }}</title></rect>{% endfor %}
+</svg>
+<div class="eje-panel"><span>{{ datos[0].dia }}</span><span>{{ datos[-1].dia }}</span></div>
+{%- else -%}<p class="nota">Sin datos en el periodo.</p>{%- endif -%}
+{%- endmacro %}
+{% block contenido %}
+<h1>Inicio <small>resumen de PEGASO</small></h1>
+<p class="periodo-barra">Periodo del resumen: <span class="periodo">
+  <a class="{% if rango == '7d' %}activo{% endif %}" href="/?rango=7d">7 días</a>
+  <a class="{% if rango == '30d' %}activo{% endif %}" href="/?rango=30d">30 días</a>
+</span></p>
+
+<div class="metricas">
+  <a class="metric" href="/episodios?prioridad=todas"><span class="num">{{ total_ep }}</span><span class="lbl">Episodios</span></a>
+  <a class="metric" href="/episodios?prioridad=p2+&estado=open"><span class="num">{{ pendientes }}</span><span class="lbl">P2+ abiertos sin conclusión</span></a>
+  <a class="metric" href="/episodios?ia=sin_revisar"><span class="num">{{ sin_revisar }}</span><span class="lbl">IA sin revisar</span></a>
+  <a class="metric" href="/eventos?q=rareza:marcada"><span class="num">{{ anomalias.marcadas or 0 }}</span><span class="lbl">Anomalías marcadas (7 días)</span></a>
+</div>
+
+<div class="panel">
+  <section class="tarjeta">
+    <h2>Episodios por prioridad</h2>
+    <ul class="lista-panel">
+      {% for p in PRIORITIES %}<li><a href="/episodios?prioridad={{ p }}">{{ nivel(p) }}</a><span class="n">{{ prioridad.get(p, 0) }}</span></li>{% endfor %}
+      <li><a href="/episodios?prioridad=sin_evaluar"><span class="prio p-na">sin evaluar</span></a><span class="n">{{ prioridad.get('sin_evaluar', 0) }}</span></li>
+    </ul>
+  </section>
+
+  <section class="tarjeta">
+    <h2>Estado de los casos</h2>
+    <ul class="lista-panel">
+      {% for k, v in CASE_STATUS.items() %}<li><a href="/episodios?estado={{ k }}">{{ v }}</a><span class="n">{{ casos.get(k, 0) }}</span></li>{% endfor %}
+    </ul>
+  </section>
+
+  <section class="tarjeta">
+    <h2>Revisión de la IA</h2>
+    <ul class="lista-panel">
+      <li><a href="/episodios?ia=sin_revisar"><span class="pendiente">sin revisar</span></a><span class="n">{{ sin_revisar }}</span></li>
+      <li>Aprobadas<span class="n">{{ ia.aprobadas }}</span></li>
+      <li>Por corregir<span class="n">{{ ia.por_corregir }}</span></li>
+      <li>Rechazadas<span class="n">{{ ia.rechazadas }}</span></li>
+      <li>En cola<span class="n">{{ ia.en_cola }}</span></li>
+    </ul>
+  </section>
+
+  <section class="tarjeta">
+    <h2>Inteligencia de amenazas <small>(30 días)</small></h2>
+    <ul class="lista-panel">
+      <li><a href="/eventos?q=ti:positive_ti">En listas de amenazas (ThreatFox/URLhaus)</a><span class="n">{{ ti.en_listas if ti else 0 }}</span></li>
+      <li><a href="/eventos?q=ti:reputation_signal">Con reputación (AbuseIPDB)</a><span class="n">{{ ti.con_reputacion if ti else 0 }}</span></li>
+    </ul>
+  </section>
+
+  <section class="tarjeta ancha">
+    <h2>Episodios nuevos por día <small>({{ dias }} días)</small></h2>
+    {{ barras(episodios_dia) }}
+  </section>
+
+  <section class="tarjeta ancha">
+    <h2>Eventos por día <small>(7 días)</small></h2>
+    {{ barras(eventos_dia) }}
+  </section>
+</div>
+<p class="nota">Las horas y los días son de Ecuador (UTC−5). Cada tarjeta lleva a la lista o al explorador ya filtrado.</p>
+{% endblock %}

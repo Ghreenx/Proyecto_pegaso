@@ -1,0 +1,15 @@
+[Unit]
+Description=PEGASO Real-Time Wazuh Pipeline
+After=network-online.target wazuh-manager.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/pegaso
+ExecStart=/usr/bin/python3 -u /opt/pegaso/wazuh/pipeline/pegaso_pipeline.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

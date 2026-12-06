@@ -1,0 +1,23 @@
+# Entorno y secretos (NUNCA subir)
+.env
+**/.env
+
+# Modelo de anomalias congelado (fuera de version; se verifica por SHA-256)
+*.joblib
+
+# Datos locales del portal en ejecucion
+usuarios.db
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Archivos del sistema operativo
+.DS_Store
+Thumbs.db
+
+# Empaquetado de entrega (no versionar)
+PEGASO_ENTREGA.zip
+PEGASO_ENTREGA.zip.sha256

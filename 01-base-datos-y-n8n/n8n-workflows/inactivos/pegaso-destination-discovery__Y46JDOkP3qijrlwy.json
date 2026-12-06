@@ -1,0 +1,785 @@
+{
+  "name": "PEGASO - Destination Discovery",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pegaso/discovery",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -592,
+        16
+      ],
+      "id": "5c17621d-18cb-4f61-beb2-ba14c56ac8fa",
+      "name": "Webhook",
+      "webhookId": "c47b4268-f7e4-4498-b2b8-e36488dcf436"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH matching_ti AS (\n    SELECT\n        ti.*,\n\n        CASE\n            /* =====================================================\n               CONOCIMIENTO LOCAL CURADO POR PEGASO\n               ===================================================== */\n            WHEN ti.provider = 'PEGASO_LOCAL'\n                 AND ti.metadata->>'classification' = 'known_good'\n                THEN 'known_good'\n\n            WHEN ti.provider = 'PEGASO_LOCAL'\n                 AND ti.metadata->>'classification' = 'known_bad'\n                THEN 'known_bad'\n\n            WHEN ti.provider = 'PEGASO_LOCAL'\n                 AND ti.metadata->>'classification' = 'known_service'\n                THEN 'known_service'\n\n            WHEN ti.provider = 'PEGASO_LOCAL'\n                 AND ti.metadata->>'classification' = 'suspicious'\n                THEN 'suspicious'\n\n\n            /* =====================================================\n               FUENTES EXTERNAS YA ALMACENADAS\n               ===================================================== */\n            WHEN LOWER(ti.provider) = 'abuseipdb'\n                THEN 'external_reputation'\n\n            WHEN LOWER(ti.provider) = 'threatfox'\n                THEN 'external_positive_ti'\n\n            ELSE 'external_or_unclassified'\n        END AS knowledge_class\n\n    FROM threat_intelligence ti\n\n    WHERE ti.indicator_type = 'ip'\n\n      AND ti.indicator_value = '{{ $json.body.dst_ip }}'\n\n      AND ti.expires_at IS NOT NULL\n\n      AND ti.expires_at > NOW()\n\n      AND (\n          COALESCE(ti.metadata->>'ioc_type', '') <> 'ip:port'\n\n          OR (\n              (ti.metadata->>'port') ~ '^[0-9]+$'\n\n              AND (ti.metadata->>'port')::integer =\n                  {{ $json.body.dst_port }}\n          )\n      )\n),\n\n\nknowledge_summary AS (\n    SELECT\n\n        EXISTS (\n            SELECT 1\n            FROM matching_ti\n        ) AS ti_found,\n\n\n        EXISTS (\n            SELECT 1\n            FROM matching_ti\n            WHERE provider = 'PEGASO_LOCAL'\n        ) AS local_knowledge_found,\n\n\n        EXISTS (\n            SELECT 1\n            FROM matching_ti\n            WHERE provider <> 'PEGASO_LOCAL'\n        ) AS external_ti_found,\n\n\n        EXISTS (\n            SELECT 1\n            FROM matching_ti\n            WHERE knowledge_class = 'known_good'\n        ) AS known_good_found,\n\n\n        EXISTS (\n            SELECT 1\n            FROM matching_ti\n            WHERE knowledge_class = 'known_bad'\n        ) AS known_bad_found,\n\n\n        EXISTS (\n            SELECT 1\n            FROM matching_ti\n            WHERE knowledge_class = 'known_service'\n        ) AS known_service_found,\n\n\n        EXISTS (\n            SELECT 1\n            FROM matching_ti\n            WHERE knowledge_class = 'suspicious'\n        ) AS suspicious_found\n)\n\n\nSELECT\n\n    '{{ $json.body.dst_ip }}' AS dst_ip,\n\n\n    /* ============================================================\n       EVENTO ORIGINAL\n       ============================================================ */\n\n    jsonb_build_object(\n\n        'source',\n        '{{ $json.body.source }}',\n\n        'source_event_id',\n        '{{ $json.body.source_event_id }}',\n\n        'event_time',\n        '{{ $json.body.event_time }}',\n\n        'src_ip',\n        '{{ $json.body.src_ip }}',\n\n        'src_port',\n        {{ $json.body.src_port }},\n\n        'dst_ip',\n        '{{ $json.body.dst_ip }}',\n\n        'dst_port',\n        {{ $json.body.dst_port }},\n\n        'transport',\n        '{{ $json.body.transport }}',\n\n        'firewall_action',\n        '{{ $json.body.firewall_action }}',\n\n        'session_id',\n        '{{ $json.body.session_id }}'\n\n    ) AS discovery_event,\n\n\n    /* ============================================================\n       ESTADO GENERAL\n       ============================================================ */\n\n    ks.ti_found,\n\n    ks.local_knowledge_found,\n\n    ks.external_ti_found,\n\n    ks.known_good_found,\n\n    ks.known_bad_found,\n\n    ks.known_service_found,\n\n    ks.suspicious_found,\n\n\n    /* ============================================================\n       TODOS LOS REGISTROS TI ENCONTRADOS\n       ============================================================ */\n\n    COALESCE(\n        (\n            SELECT jsonb_agg(\n\n                jsonb_build_object(\n\n                    'indicator_type',\n                    indicator_type,\n\n                    'indicator_value',\n                    indicator_value,\n\n                    'provider',\n                    provider,\n\n                    'knowledge_class',\n                    knowledge_class,\n\n                    'provider_score',\n                    provider_score,\n\n                    'verdict',\n                    verdict,\n\n                    'classification',\n                    metadata->>'classification',\n\n                    'organization',\n                    metadata->>'organization',\n\n                    'service',\n                    metadata->>'service',\n\n                    'category',\n                    metadata->>'category',\n\n                    'trust_reason',\n                    metadata->>'trust_reason',\n\n                    'metadata',\n                    metadata,\n\n                    'queried_at',\n                    queried_at,\n\n                    'expires_at',\n                    expires_at\n                )\n\n                ORDER BY\n                    CASE\n                        WHEN provider = 'PEGASO_LOCAL' THEN 0\n                        ELSE 1\n                    END,\n                    provider\n            )\n\n            FROM matching_ti\n        ),\n\n        '[]'::jsonb\n    ) AS ti_records\n\n\nFROM knowledge_summary ks;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        -368,
+        16
+      ],
+      "id": "744e8fff-a42a-4ef9-b8e7-73423fb81beb",
+      "name": "Lookup Existing TI",
+      "credentials": {
+        "postgres": {
+          "id": "CgTyNuSueTpJwA9J",
+          "name": "Postgres account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "43978032-f0bb-4ee3-97ff-1f77e412d377",
+              "leftValue": "={{ $json.ti_found }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -128,
+        16
+      ],
+      "id": "4862697e-c19c-4640-997b-24350746f92b",
+      "name": "TI Found?"
+    },
+    {
+      "parameters": {
+        "jsCode": "const records = $json.ti_records ?? [];\n\nconst positive = [];\nconst reputation = [];\nconst noNegative = [];\nconst unclassified = [];\n\nfor (const record of records) {\n\n  const provider = String(\n    record.provider ?? ''\n  ).trim().toLowerCase();\n\n  const verdict = String(\n    record.verdict ?? ''\n  ).trim().toLowerCase();\n\n\n  // ==========================================================\n  // 1. TI POSITIVA\n  // ThreatFox / URLhaus\n  // ==========================================================\n\n  if (\n    (provider === 'threatfox' ||\n     provider === 'urlhaus') &&\n    verdict === 'listed'\n  ) {\n    positive.push(record);\n    continue;\n  }\n\n\n  // ==========================================================\n  // 2. REPUTACIÓN ABUSEIPDB\n  // ==========================================================\n\n  if (provider === 'abuseipdb') {\n\n    const score = Number(\n      record.provider_score\n    );\n\n    if (!Number.isFinite(score)) {\n      unclassified.push(record);\n      continue;\n    }\n\n    if (score > 0) {\n      reputation.push(record);\n      continue;\n    }\n\n    if (score === 0) {\n      noNegative.push(record);\n      continue;\n    }\n\n    unclassified.push(record);\n    continue;\n  }\n\n\n  // ==========================================================\n  // 3. FUENTE NO INTERPRETADA\n  // ==========================================================\n\n  unclassified.push(record);\n}\n\n\n// ============================================================\n// ESTADO FINAL AUTOMÁTICO\n// ============================================================\n\nlet ti_status;\n\nif (positive.length > 0) {\n\n  ti_status = 'positive_ti';\n\n} else if (reputation.length > 0) {\n\n  ti_status = 'reputation_signal';\n\n} else if (\n  noNegative.length > 0 &&\n  unclassified.length === 0\n) {\n\n  ti_status = 'no_negative_reputation';\n\n} else {\n\n  ti_status = 'known_unclassified';\n}\n\n\n// ============================================================\n// SALIDA\n// ============================================================\n\nreturn {\n  json: {\n\n    ...$json,\n\n    ti_status,\n\n    ti_summary: {\n\n      provider_count:\n        new Set(\n          records\n            .map(r => r.provider)\n            .filter(Boolean)\n        ).size,\n\n      record_count:\n        records.length,\n\n      positive_count:\n        positive.length,\n\n      reputation_count:\n        reputation.length,\n\n      no_negative_count:\n        noNegative.length,\n\n      unclassified_count:\n        unclassified.length\n    }\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        656,
+        -368
+      ],
+      "id": "9da97904-444f-40f2-b73e-eed5156c9b71",
+      "name": "Classify Existing TI"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "e2772703-f66f-4774-ac14-2cf2b2f0d848",
+                    "leftValue": "={{ $json.ti_status }}",
+                    "rightValue": "positive_ti",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "positive_ti"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "34e2b8da-1d4b-4f4a-9cf5-932736665a48",
+                    "leftValue": "={{ $json.ti_status }}",
+                    "rightValue": "reputation_signal",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reputation_signal"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "afb96fe8-0c21-45f2-970c-5c6f7eb4e0e0",
+                    "leftValue": "={{ $json.ti_status }}",
+                    "rightValue": "no_negative_reputation",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "no_negative_reputation"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "7018b2db-ae29-489e-97c0-ceca9b7fa7d1",
+                    "leftValue": "={{ $json.ti_status }}",
+                    "rightValue": "known_unclassified",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "known_unclassified"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        864,
+        -400
+      ],
+      "id": "02fb1469-090d-4ae4-8ac7-7c1c4616b160",
+      "name": "Route TI Status"
+    },
+    {
+      "parameters": {
+        "jsCode": "const event = $json.discovery_event ?? {};\nconst records = Array.isArray($json.ti_records)\n  ? $json.ti_records\n  : [];\n\n/* =========================================================\n   TODOS LOS PROVEEDORES DISPONIBLES\n\n   Sirve como contexto completo, pero NO implica que todos\n   estén aportando evidencia positiva.\n   ========================================================= */\nconst allProviders = [\n  ...new Set(\n    records\n      .map(r => String(r.provider ?? '').trim())\n      .filter(Boolean)\n  )\n];\n\n\n/* =========================================================\n   REGISTROS TI REALMENTE POSITIVOS\n\n   Actualmente PEGASO considera evidencia positiva:\n   - ThreatFox con verdict = listed\n   - URLhaus con verdict = listed\n\n   AbuseIPDB, incluso si existe en cache, NO se cuenta aquí\n   simplemente por estar presente.\n   ========================================================= */\nconst positiveRecords = records.filter(record => {\n\n  const provider = String(\n    record.provider ?? ''\n  ).trim().toLowerCase();\n\n  const verdict = String(\n    record.verdict ?? ''\n  ).trim().toLowerCase();\n\n  return (\n    (\n      provider === 'threatfox' ||\n      provider === 'urlhaus'\n    )\n    &&\n    verdict === 'listed'\n  );\n});\n\n\n/* =========================================================\n   PROVEEDORES POSITIVOS ÚNICOS\n   ========================================================= */\nconst positiveProviders = [\n  ...new Set(\n    positiveRecords\n      .map(r => String(r.provider ?? '').trim())\n      .filter(Boolean)\n  )\n];\n\n\nreturn {\n  json: {\n\n    evidence_type: 'threat_intelligence_positive',\n    source_module: 'pegaso_destination_discovery',\n\n    event_time: event.event_time,\n    source_event_id: event.source_event_id,\n\n    src_ip: event.src_ip,\n    src_port: event.src_port,\n\n    dst_ip: event.dst_ip,\n    dst_port: event.dst_port,\n\n    transport: event.transport,\n    firewall_action: event.firewall_action,\n    session_id: event.session_id,\n\n    indicator_type: 'ip',\n    indicator_value: event.dst_ip,\n\n    ti_status: $json.ti_status,\n\n    /* =====================================================\n       IMPORTANTE\n\n       \"providers\" representa únicamente las fuentes que\n       aportan evidencia POSITIVA.\n\n       Esto mantiene compatibilidad con Build Candidate Event.\n       ===================================================== */\n    providers: positiveProviders,\n    provider_count: positiveProviders.length,\n\n    /* Multi-source solo cuando 2+ fuentes POSITIVAS\n       corroboran el mismo IOC */\n    multi_source: positiveProviders.length > 1,\n\n    /* Contexto adicional para auditoría */\n    all_providers: allProviders,\n    all_provider_count: allProviders.length,\n\n    /* Conservamos todos los registros TI */\n    ti_records: records,\n\n    /* Y distinguimos explícitamente los positivos */\n    positive_ti_records: positiveRecords,\n\n    correlation_status: 'pending',\n    incident: false\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1232,
+        -672
+      ],
+      "id": "5fa8866c-875e-4fc1-8102-3296b9adf100",
+      "name": "Prepare Positive TI Evidence"
+    },
+    {
+      "parameters": {
+        "jsCode": "const x = $json;\n\nconst eventId =\n  `ti:${x.source_event_id ?? 'unknown'}:${x.session_id ?? 'nosession'}:${x.dst_ip ?? 'nodst'}`;\n\nreturn {\n  json: {\n    schema_version: \"1.0\",\n\n    event: {\n      id: eventId,\n      time: x.event_time,\n      class: \"threat_intelligence_positive\",\n      action: x.firewall_action ?? null\n    },\n\n    source: {\n      type: \"threat_intelligence\",\n      vendor: \"PEGASO\",\n      product: \"Destination Discovery\",\n      site: null,\n      sensor: null\n    },\n\n    src: {\n      ip: x.src_ip,\n      port: x.src_port ?? null,\n      zone: null\n    },\n\n    dst: {\n      ip: x.dst_ip,\n      port: x.dst_port ?? null,\n      zone: null\n    },\n\n    network: {\n      transport: x.transport ?? null,\n      application: null,\n      direction: \"outbound\",\n      direction_source: \"pegaso_destination_discovery\",\n      community_id: null\n    },\n\n    dns: {\n      query: null,\n      rrtype: null,\n      resolver_ip: null\n    },\n\n    observables: [\n      {\n        type: \"ip\",\n        value: x.indicator_value\n      }\n    ],\n\n    detection: {\n      signature: `Threat Intelligence positiva: ${(x.providers ?? []).join(\", \")}`,\n      category: \"threat_intelligence\",\n      source_severity: null\n    },\n\n    wazuh: {\n      alert_id: null,\n      rule_id: null,\n      level: null,\n      groups: [],\n      manager: null,\n      agent_id: null,\n      agent_name: null,\n      location: null\n    },\n\n    provenance: {\n      original_source: \"FortiGate\",\n      original_event_id: x.source_event_id,\n      source_module: x.source_module\n    },\n\n    extensions: {\n     threat_intelligence: {\n  status: x.ti_status,\n\n  // Fuentes que aportan evidencia positiva\n  providers: x.providers,\n  provider_count: x.provider_count,\n  multi_source: x.multi_source,\n\n  // Todas las fuentes TI disponibles para auditoría\n  all_providers: x.all_providers ?? [],\n  all_provider_count: x.all_provider_count ?? 0,\n\n  // Evidencia positiva específicamente utilizada\n  positive_records: x.positive_ti_records ?? [],\n\n  // Contexto TI completo\n  records: x.ti_records ?? []\n},\n\n      firewall: {\n        session_id: x.session_id,\n        action: x.firewall_action\n      }\n    },\n\n    normalization: {\n      module: \"pegaso_destination_discovery\",\n      normalized_at: new Date().toISOString()\n    },\n\n    routing: {\n      route: \"candidate\",\n      reason: \"positive_threat_intelligence\"\n    }\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        -672
+      ],
+      "id": "04dc9915-d552-449e-95a3-efd04d3f7f3b",
+      "name": "Build Candidate Event"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://N8N-DB:5678/webhook/pegaso/candidate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1888,
+        -672
+      ],
+      "id": "48887bba-8105-4c52-a900-c374d110e3d0",
+      "name": "Send to PEGASO Candidate"
+    },
+    {
+      "parameters": {
+        "url": "https://api.abuseipdb.com/api/v2/check",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "ipAddress",
+              "value": "={{ $json.dst_ip }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Key",
+              "value": "={{ $env.ABUSEIPDB_API_KEY }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        80,
+        240
+      ],
+      "id": "2c9b8eb2-8dab-42a8-8a78-a5f0f1368404",
+      "name": "Query AbuseIPDB"
+    },
+    {
+      "parameters": {
+        "jsCode": "const abuse = $json.data ?? {};\n\nconst discovery =\n  $('Lookup Existing TI').item.json.discovery_event ?? {};\n\nconst score = Number(abuse.abuseConfidenceScore ?? 0);\n\nconst totalReports = Number(abuse.totalReports ?? 0);\nconst distinctUsers = Number(abuse.numDistinctUsers ?? 0);\n\nconst queriedAt = new Date();\n\n\n// ============================================================\n// TTL DINÁMICO\n//\n// score = 0\n// → guardar 7 días como conocimiento local reutilizable\n//\n// score > 0\n// → guardar 24 horas y revalidar más frecuentemente\n// ============================================================\n\nconst ttlMs =\n  score === 0\n    ? 7 * 24 * 60 * 60 * 1000\n    : 24 * 60 * 60 * 1000;\n\nconst expiresAt = new Date(\n  queriedAt.getTime() + ttlMs\n);\n\n\n// ============================================================\n// CLASIFICACIÓN ABUSEIPDB\n// ============================================================\n\nlet tiStatus;\n\nif (score > 0) {\n  tiStatus = 'reputation_signal';\n} else {\n  tiStatus = 'no_negative_reputation';\n}\n\n\n// ============================================================\n// SALIDA NORMALIZADA\n// ============================================================\n\nreturn {\n  json: {\n\n    discovery_event: discovery,\n\n    ti_status: tiStatus,\n\n    ti_record: {\n\n      indicator_type: 'ip',\n\n      indicator_value:\n        abuse.ipAddress ?? discovery.dst_ip ?? null,\n\n      provider: 'AbuseIPDB',\n\n      provider_score: score,\n\n      verdict: null,\n\n      metadata: {\n\n        reputation_state: tiStatus,\n\n        abuse_confidence_score: score,\n\n        total_reports: totalReports,\n\n        distinct_users: distinctUsers,\n\n        last_reported_at:\n          abuse.lastReportedAt ?? null,\n\n        is_public:\n          abuse.isPublic ?? null,\n\n        is_whitelisted:\n          abuse.isWhitelisted ?? null,\n\n        is_tor:\n          abuse.isTor ?? null,\n\n        country_code:\n          abuse.countryCode ?? null,\n\n        organization:\n          abuse.isp ?? null,\n\n        isp:\n          abuse.isp ?? null,\n\n        domain:\n          abuse.domain ?? null,\n\n        usage_type:\n          abuse.usageType ?? null,\n\n        hostnames:\n          abuse.hostnames ?? [],\n\n        // Para auditoría\n        cache_ttl_hours:\n          score === 0 ? 168 : 24\n      },\n\n      queried_at:\n        queriedAt.toISOString(),\n\n      expires_at:\n        expiresAt.toISOString()\n    }\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        304,
+        240
+      ],
+      "id": "1251fb20-c264-4f1c-992a-d6957c9dd3f8",
+      "name": "Normalize AbuseIPDB Result"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH payload AS (\n    SELECT $1::jsonb AS p\n),\n\ndata AS (\n    SELECT\n        p -> 'normalized' -> 'ti_record' AS ti,\n        p -> 'normalized' -> 'discovery_event' AS discovery_event,\n        p -> 'normalized' ->> 'ti_status' AS ti_status,\n        p -> 'raw_response' AS raw_response\n    FROM payload\n),\n\nupserted AS (\n    INSERT INTO threat_intelligence (\n        indicator_type,\n        indicator_value,\n        provider,\n        provider_score,\n        verdict,\n        metadata,\n        raw_response,\n        queried_at,\n        expires_at\n    )\n\n    SELECT\n        ti ->> 'indicator_type',\n        ti ->> 'indicator_value',\n        ti ->> 'provider',\n        NULLIF(ti ->> 'provider_score', '')::numeric,\n        ti ->> 'verdict',\n        COALESCE(ti -> 'metadata', '{}'::jsonb),\n        raw_response,\n        NULLIF(ti ->> 'queried_at', '')::timestamptz,\n        NULLIF(ti ->> 'expires_at', '')::timestamptz\n\n    FROM data\n\n    ON CONFLICT (\n        indicator_type,\n        indicator_value,\n        provider\n    )\n\n    DO UPDATE SET\n        provider_score = EXCLUDED.provider_score,\n        verdict = EXCLUDED.verdict,\n        metadata = EXCLUDED.metadata,\n        raw_response = EXCLUDED.raw_response,\n        queried_at = EXCLUDED.queried_at,\n        expires_at = EXCLUDED.expires_at,\n        updated_at = NOW()\n\n    RETURNING\n        indicator_type,\n        indicator_value,\n        provider,\n        provider_score,\n        verdict,\n        queried_at,\n        expires_at\n)\n\nSELECT\n    u.*,\n    d.ti_status,\n    d.discovery_event\n\nFROM upserted u\nCROSS JOIN data d;",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({   normalized: $json,   raw_response: $('Query AbuseIPDB').item.json }) }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        528,
+        240
+      ],
+      "id": "1ae6f9fe-2c0a-4b6d-9755-37221d032f91",
+      "name": "Store AbuseIPDB TI",
+      "credentials": {
+        "postgres": {
+          "id": "Qzw5oP9xJiHgMFSQ",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const event = $json.discovery_event ?? {};\n\nlet records = Array.isArray($json.ti_records)\n  ? $json.ti_records\n  : [];\n\n\n// ============================================================\n// SI VIENE DE UNA CONSULTA NUEVA A ABUSEIPDB\n// recuperar el registro completo normalizado\n// ============================================================\n\nif (records.length === 0) {\n\n  try {\n\n    const normalized =\n      $('Normalize AbuseIPDB Result').item.json ?? {};\n\n    const record =\n      normalized.ti_record ?? null;\n\n    if (record) {\n      records = [record];\n    }\n\n  } catch (error) {\n    // El nodo Normalize puede no haberse ejecutado si el TI\n    // ya existía previamente en PostgreSQL.\n  }\n}\n\n\n// ============================================================\n// FALLBACK\n// ============================================================\n\nif (records.length === 0) {\n\n  records = [\n    {\n      indicator_type:\n        $json.indicator_type ?? 'ip',\n\n      indicator_value:\n        $json.indicator_value ??\n        event.dst_ip ??\n        null,\n\n      provider:\n        $json.provider ?? 'AbuseIPDB',\n\n      provider_score:\n        $json.provider_score ?? null,\n\n      verdict:\n        $json.verdict ?? null,\n\n      metadata:\n        $json.metadata ?? {},\n\n      queried_at:\n        $json.queried_at ?? null,\n\n      expires_at:\n        $json.expires_at ?? null\n    }\n  ];\n}\n\n\n// ============================================================\n// PROVEEDORES\n// ============================================================\n\nconst providers = [\n  ...new Set(\n    records\n      .map(r => r.provider)\n      .filter(Boolean)\n  )\n];\n\n\n// ============================================================\n// SALIDA PEGASO\n// ============================================================\n\nreturn {\n  json: {\n\n    evidence_type:\n      'threat_intelligence_reputation_signal',\n\n    source_module:\n      'pegaso_destination_discovery',\n\n    event_time:\n      event.event_time,\n\n    source_event_id:\n      event.source_event_id,\n\n    src_ip:\n      event.src_ip,\n\n    src_port:\n      event.src_port,\n\n    dst_ip:\n      event.dst_ip,\n\n    dst_port:\n      event.dst_port,\n\n    transport:\n      event.transport,\n\n    firewall_action:\n      event.firewall_action,\n\n    session_id:\n      event.session_id,\n\n    indicator_type:\n      'ip',\n\n    indicator_value:\n      event.dst_ip,\n\n    ti_status:\n      'reputation_signal',\n\n    providers,\n\n    provider_count:\n      providers.length,\n\n    multi_source:\n      providers.length > 1,\n\n    ti_records:\n      records,\n\n    correlation_status:\n      'pending',\n\n    incident:\n      false\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1232,
+        -352
+      ],
+      "id": "7ccfff39-36cd-4b2d-8e70-fe6a68ffc5fc",
+      "name": "Prepare Reputation Signal Evidence"
+    },
+    {
+      "parameters": {
+        "jsCode": "const x = $json;\n\nconst eventId =\n  `ti-reputation:${x.source_event_id ?? 'unknown'}:${x.session_id ?? 'nosession'}:${x.dst_ip ?? 'nodst'}`;\n\nreturn {\n  json: {\n    schema_version: \"1.0\",\n\n    event: {\n      id: eventId,\n      time: x.event_time,\n      class: \"threat_intelligence_reputation_signal\",\n      action: x.firewall_action ?? null\n    },\n\n    source: {\n      type: \"threat_intelligence\",\n      vendor: \"PEGASO\",\n      product: \"Destination Discovery\",\n      site: null,\n      sensor: null\n    },\n\n    src: {\n      ip: x.src_ip,\n      port: x.src_port ?? null,\n      zone: null\n    },\n\n    dst: {\n      ip: x.dst_ip,\n      port: x.dst_port ?? null,\n      zone: null\n    },\n\n    network: {\n      transport: x.transport ?? null,\n      application: null,\n      direction: \"outbound\",\n      direction_source: \"pegaso_destination_discovery\",\n      community_id: null\n    },\n\n    dns: {\n      query: null,\n      rrtype: null,\n      resolver_ip: null\n    },\n\n    observables: [\n      {\n        type: \"ip\",\n        value: x.indicator_value\n      }\n    ],\n\n    detection: {\n      signature: `Señal de reputación TI: ${(x.providers ?? []).join(\", \")}`,\n      category: \"threat_intelligence\",\n      source_severity: null\n    },\n\n    wazuh: {\n      alert_id: null,\n      rule_id: null,\n      level: null,\n      groups: [],\n      manager: null,\n      agent_id: null,\n      agent_name: null,\n      location: null\n    },\n\n    provenance: {\n      original_source: \"FortiGate\",\n      original_event_id: x.source_event_id,\n      source_module: x.source_module\n    },\n\n    extensions: {\n      threat_intelligence: {\n        status: x.ti_status,\n        providers: x.providers,\n        provider_count: x.provider_count,\n        multi_source: x.multi_source,\n        records: x.ti_records\n      },\n\n      firewall: {\n        session_id: x.session_id,\n        action: x.firewall_action\n      }\n    },\n\n    normalization: {\n      module: \"pegaso_destination_discovery\",\n      normalized_at: new Date().toISOString()\n    },\n\n    routing: {\n      route: \"context\",\n      reason: \"threat_intelligence_reputation_signal\"\n    }\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        -352
+      ],
+      "id": "102ec5f4-cef6-43b0-b9bb-a99349fbfe95",
+      "name": "Build Reputation Context Event"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://N8N-DB:5678/webhook/pegaso/candidate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1904,
+        -352
+      ],
+      "id": "231d8208-20d3-4d5e-a290-07cceb04b2ed",
+      "name": "Send Reputation Context"
+    },
+    {
+      "parameters": {
+        "jsCode": "const event = $json.discovery_event ?? {};\nconst records = $json.ti_records ?? [];\n\nconst providers = [\n  ...new Set(records.map(r => r.provider).filter(Boolean))\n];\n\nreturn {\n  json: {\n    evidence_type: 'threat_intelligence_unclassified',\n    source_module: 'pegaso_destination_discovery',\n\n    event_time: event.event_time,\n    source_event_id: event.source_event_id,\n\n    src_ip: event.src_ip,\n    src_port: event.src_port,\n\n    dst_ip: event.dst_ip,\n    dst_port: event.dst_port,\n\n    transport: event.transport,\n    firewall_action: event.firewall_action,\n    session_id: event.session_id,\n\n    indicator_type: 'ip',\n    indicator_value: event.dst_ip,\n\n    ti_status: 'known_unclassified',\n\n    providers,\n    provider_count: providers.length,\n    multi_source: providers.length > 1,\n\n    ti_records: records,\n\n    correlation_status: 'pending',\n    incident: false\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1216,
+        -16
+      ],
+      "id": "49a93608-ae3f-44a2-ad1f-9fa51bf97829",
+      "name": "Prepare Unclassified TI Evidence"
+    },
+    {
+      "parameters": {
+        "jsCode": "const x = $json;\n\nconst eventId =\n  `ti-unclassified:${x.source_event_id ?? 'unknown'}:${x.session_id ?? 'nosession'}:${x.dst_ip ?? 'nodst'}`;\n\nreturn {\n  json: {\n    schema_version: \"1.0\",\n\n    event: {\n      id: eventId,\n      time: x.event_time,\n      class: \"threat_intelligence_unclassified\",\n      action: x.firewall_action ?? null\n    },\n\n    source: {\n      type: \"threat_intelligence\",\n      vendor: \"PEGASO\",\n      product: \"Destination Discovery\",\n      site: null,\n      sensor: null\n    },\n\n    src: {\n      ip: x.src_ip,\n      port: x.src_port ?? null,\n      zone: null\n    },\n\n    dst: {\n      ip: x.dst_ip,\n      port: x.dst_port ?? null,\n      zone: null\n    },\n\n    network: {\n      transport: x.transport ?? null,\n      application: null,\n      direction: \"outbound\",\n      direction_source: \"pegaso_destination_discovery\",\n      community_id: null\n    },\n\n    dns: {\n      query: null,\n      rrtype: null,\n      resolver_ip: null\n    },\n\n    observables: [\n      {\n        type: \"ip\",\n        value: x.indicator_value\n      }\n    ],\n\n    detection: {\n      signature: `TI vigente sin clasificación concluyente: ${(x.providers ?? []).join(\", \")}`,\n      category: \"threat_intelligence\",\n      source_severity: null\n    },\n\n    wazuh: {\n      alert_id: null,\n      rule_id: null,\n      level: null,\n      groups: [],\n      manager: null,\n      agent_id: null,\n      agent_name: null,\n      location: null\n    },\n\n    provenance: {\n      original_source: \"FortiGate\",\n      original_event_id: x.source_event_id,\n      source_module: x.source_module\n    },\n\n    extensions: {\n      threat_intelligence: {\n        status: x.ti_status,\n        providers: x.providers,\n        provider_count: x.provider_count,\n        multi_source: x.multi_source,\n        records: x.ti_records\n      },\n\n      firewall: {\n        session_id: x.session_id,\n        action: x.firewall_action\n      }\n    },\n\n    normalization: {\n      module: \"pegaso_destination_discovery\",\n      normalized_at: new Date().toISOString()\n    },\n\n    routing: {\n      route: \"context\",\n      reason: \"threat_intelligence_unclassified\"\n    }\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1552,
+        -16
+      ],
+      "id": "83d2b909-5ad9-4cbc-bec8-09ac0fd7b504",
+      "name": "Build Unclassified TI Context Event"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://N8N-DB:5678/webhook/pegaso/candidate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1888,
+        -16
+      ],
+      "id": "8f3a3387-d25a-4986-bee5-51067e14878b",
+      "name": "Send Unclassified Context"
+    },
+    {
+      "parameters": {
+        "content": "Recibes el indicador ",
+        "height": 80,
+        "width": 304
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -800,
+        -80
+      ],
+      "typeVersion": 1,
+      "id": "701c778c-afed-4585-939b-f294265935df",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "Consulta en la db threat_intelligence\n()",
+        "height": 80,
+        "width": 304
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -432,
+        -80
+      ],
+      "typeVersion": 1,
+      "id": "34dc03ec-d927-4052-9e1d-1858cec5f920",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "Toma la información TI  vino dela db o AbuseIPDB",
+        "height": 80,
+        "width": 304
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        448,
+        -464
+      ],
+      "typeVersion": 1,
+      "id": "1a588f1f-8908-4a58-be35-8a1afc5e4215",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "Se ejecuta cuando existe evidencia TI  fuerte",
+        "height": 80,
+        "width": 304
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1120,
+        -768
+      ],
+      "typeVersion": 1,
+      "id": "945a8484-59cf-4ca7-9986-2a2ebd0b045b",
+      "name": "Sticky Note3"
+    },
+    {
+      "parameters": {
+        "content": "Convierte esa evidencia positiva a un security_event",
+        "height": 80,
+        "width": 304
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1456,
+        -768
+      ],
+      "typeVersion": 1,
+      "id": "1c581f72-0bc8-491d-9114-1ce87863c589",
+      "name": "Sticky Note4"
+    },
+    {
+      "parameters": {
+        "content": "Envía el evento TI normalizado al workflow central ",
+        "height": 80,
+        "width": 304
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1776,
+        -768
+      ],
+      "typeVersion": 1,
+      "id": "999e30e2-13bd-490b-81b6-c5e1cb12209c",
+      "name": "Sticky Note5"
+    },
+    {
+      "parameters": {
+        "content": "Se ejecuta cuando vienen de abuse ip",
+        "height": 80,
+        "width": 304
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1120,
+        -448
+      ],
+      "typeVersion": 1,
+      "id": "1c74161a-23d4-41bb-ad32-5a53b5dd211f",
+      "name": "Sticky Note6"
+    },
+    {
+      "parameters": {
+        "content": "Construye el evento normalizado",
+        "height": 80,
+        "width": 304
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1456,
+        -448
+      ],
+      "typeVersion": 1,
+      "id": "61fa903f-2a24-42f1-a8e9-e30672bf1ee4",
+      "name": "Sticky Note7"
+    },
+    {
+      "parameters": {
+        "content": "Envía esa evidencia hacia candidate para contexto",
+        "height": 80,
+        "width": 304
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1792,
+        -448
+      ],
+      "typeVersion": 1,
+      "id": "6a8dd2ee-f8fc-4f96-83fa-100283520e43",
+      "name": "Sticky Note8"
+    },
+    {
+      "parameters": {
+        "content": "Aquí entran indicadores sobre los cuales tenemos información, pero no suficiente",
+        "height": 80,
+        "width": 304
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1120,
+        -128
+      ],
+      "typeVersion": 1,
+      "id": "8e4a80d7-9889-4418-940f-8030274944ae",
+      "name": "Sticky Note9"
+    },
+    {
+      "parameters": {
+        "content": "Consultamos este indicador y no obtuvimos evidencia",
+        "height": 80,
+        "width": 304
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1456,
+        -128
+      ],
+      "typeVersion": 1,
+      "id": "c98f2d0b-e8e2-4e4c-9954-e61b927ec13d",
+      "name": "Sticky Note10"
+    },
+    {
+      "parameters": {
+        "content": "Envía ese contexto al flujo principal, donde puede almacenarse o utilizarse posteriormente",
+        "height": 80,
+        "width": 304
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1792,
+        -128
+      ],
+      "typeVersion": 1,
+      "id": "1b053c9f-8c81-4a55-a1fc-7c1dd71244e2",
+      "name": "Sticky Note11"
+    },
+    {
+      "parameters": {
+        "content": "consulta al abuseip su score si es mayor a 0 regla 2 y si es meno o 0 regla 3 ",
+        "height": 128,
+        "width": 336
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        208,
+        432
+      ],
+      "typeVersion": 1,
+      "id": "f51b2af0-e912-4cb2-b787-86291f5dd232",
+      "name": "Sticky Note12"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Lookup Existing TI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Existing TI": {
+      "main": [
+        [
+          {
+            "node": "TI Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TI Found?": {
+      "main": [
+        [
+          {
+            "node": "Classify Existing TI",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Query AbuseIPDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Existing TI": {
+      "main": [
+        [
+          {
+            "node": "Route TI Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route TI Status": {
+      "main": [
+        [
+          {
+            "node": "Prepare Positive TI Evidence",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Reputation Signal Evidence",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [],
+        [
+          {
+            "node": "Prepare Unclassified TI Evidence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Positive TI Evidence": {
+      "main": [
+        [
+          {
+            "node": "Build Candidate Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Candidate Event": {
+      "main": [
+        [
+          {
+            "node": "Send to PEGASO Candidate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query AbuseIPDB": {
+      "main": [
+        [
+          {
+            "node": "Normalize AbuseIPDB Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize AbuseIPDB Result": {
+      "main": [
+        [
+          {
+            "node": "Store AbuseIPDB TI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store AbuseIPDB TI": {
+      "main": [
+        [
+          {
+            "node": "Route TI Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Reputation Signal Evidence": {
+      "main": [
+        [
+          {
+            "node": "Build Reputation Context Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Reputation Context Event": {
+      "main": [
+        [
+          {
+            "node": "Send Reputation Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Unclassified TI Evidence": {
+      "main": [
+        [
+          {
+            "node": "Build Unclassified TI Context Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Unclassified TI Context Event": {
+      "main": [
+        [
+          {
+            "node": "Send Unclassified Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "pinData": {}
+}

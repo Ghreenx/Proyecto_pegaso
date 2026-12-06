@@ -1,0 +1,12 @@
+[Unit]
+Description=Run PEGASO behavioral NDR inference every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=15s
+Persistent=true
+Unit=pegaso-ndr.service
+
+[Install]
+WantedBy=timers.target

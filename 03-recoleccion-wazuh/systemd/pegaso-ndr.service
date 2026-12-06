@@ -1,0 +1,15 @@
+[Unit]
+Description=PEGASO Behavioral NDR Inference
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/ndr
+ExecStartPre=/usr/bin/test -f /opt/ndr/isolation_forest_p5.joblib
+ExecStart=/usr/bin/python3 /opt/ndr/build_features.py
+ExecStart=/usr/bin/python3 /opt/ndr/score_iforest.py
+ExecStart=/usr/bin/python3 /opt/ndr/build_behavioral_evidence.py
+Nice=10
+TimeoutStartSec=4min

@@ -1,0 +1,23 @@
+# PEGASO — proxy TCP de PostgreSQL para el portal del analista (Fase 5).
+# Solo acepta conexiones de la IP del portal; el resto se corta antes de llegar a PostgreSQL.
+# El TLS va de extremo a extremo (portal <-> PostgreSQL): el proxy no lo descifra.
+global
+    maxconn 50
+    log stdout format raw local0
+
+defaults
+    mode tcp
+    log global
+    option tcplog
+    timeout connect 5s
+    timeout client 1h
+    timeout server 1h
+
+frontend pg_portal
+    bind :5432
+    tcp-request connection reject unless { src __PORTAL_IP__ }
+    default_backend pg
+
+backend pg
+    # nombre del contenedor de PostgreSQL en la red pegaso-network
+    server postgres pegaso-postgres:5432

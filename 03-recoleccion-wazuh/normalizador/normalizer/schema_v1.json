@@ -1,0 +1,311 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pegaso.local/schema/event-v1.json",
+  "title": "PEGASO Canonical Security Event",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "event",
+    "source",
+    "src",
+    "dst",
+    "network",
+    "detection",
+    "wazuh",
+    "provenance",
+    "extensions",
+    "normalization",
+    "dns",
+    "observables"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "id",
+        "time",
+        "class",
+        "action"
+      ],
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "time": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "class": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "action": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "type",
+        "vendor",
+        "product",
+        "site",
+        "sensor"
+      ],
+      "properties": {
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vendor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "product": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "site": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sensor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "src": {
+      "type": "object",
+      "required": [
+        "ip",
+        "port",
+        "zone"
+      ],
+      "properties": {
+        "ip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "zone": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "dst": {
+      "type": "object",
+      "required": [
+        "ip",
+        "port",
+        "zone"
+      ],
+      "properties": {
+        "ip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "zone": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "network": {
+      "type": "object",
+      "required": [
+        "transport",
+        "application",
+        "direction",
+        "direction_source",
+        "community_id"
+      ],
+      "properties": {
+        "transport": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "application": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "direction": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "direction_source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "community_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "detection": {
+      "type": "object",
+      "required": [
+        "signature",
+        "category",
+        "source_severity"
+      ],
+      "properties": {
+        "signature": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_severity": {
+          "type": [
+            "string",
+            "integer",
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "wazuh": {
+      "type": "object"
+    },
+    "provenance": {
+      "type": "object"
+    },
+    "extensions": {
+      "type": "object"
+    },
+    "normalization": {
+      "type": "object",
+      "required": [
+        "status",
+        "missing"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "ok",
+            "partial"
+          ]
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "dns": {
+      "type": "object",
+      "required": [
+        "query",
+        "rrtype",
+        "resolver_ip"
+      ],
+      "properties": {
+        "query": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rrtype": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resolver_ip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "observables": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "type",
+          "value",
+          "role"
+        ],
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

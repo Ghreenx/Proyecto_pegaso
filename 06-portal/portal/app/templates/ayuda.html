@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block titulo %}Ayuda{% endblock %}
+{% block contenido %}
+<h1>Ayuda <small>qué significa cada código del portal</small></h1>
+<p class="nota">En el portal, cada código va con su nombre; al pasar el ratón se ve la explicación y el valor original. La base de datos guarda los códigos tal cual.</p>
+<nav class="indice">
+  <a href="#prioridad">Prioridad</a> · <a href="#reglas">Reglas</a>
+  {% for clave, (titulo, valores) in g.GRUPOS.items() %} · <a href="#{{ clave }}">{{ titulo.split(' (')[0] }}</a>{% endfor %}
+</nav>
+
+<section id="prioridad">
+  <h2>Prioridad</h2>
+  <p>{{ g.NOTA_NIVELES }} La calculan reglas deterministas versionadas (política v1); la IA solo la explica.</p>
+  <table>
+    <thead><tr><th>Nivel</th><th>Qué significa</th><th>Qué hacer</th></tr></thead>
+    <tbody>
+    {% for codigo, (nombre, significado, hacer) in g.NIVELES.items() %}
+      <tr><td>{{ nivel(codigo) }}</td><td>{{ significado }}</td><td>{{ hacer }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section id="reglas">
+  <h2>Reglas de la prioridad</h2>
+  <table>
+    <thead><tr><th>Regla</th><th>Nombre</th><th>Explicación</th></tr></thead>
+    <tbody>
+    {% for codigo, (nombre, explicacion) in g.REGLAS.items() %}
+      <tr id="regla-{{ codigo }}"><td><b>{{ codigo }}</b></td><td>{{ nombre }}</td><td>{{ explicacion }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% for clave, (titulo, valores) in g.GRUPOS.items() %}
+<section id="{{ clave }}">
+  <h2>{{ titulo }}</h2>
+  <table>
+    <thead><tr><th>Valor original</th><th>En el portal</th><th>Qué significa</th></tr></thead>
+    <tbody>
+    {% for valor, (nombre, explicacion) in valores.items() %}
+      <tr><td><code>{{ valor }}</code></td><td>{{ nombre }}</td><td>{{ explicacion }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endfor %}
+{% endblock %}

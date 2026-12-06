@@ -1,0 +1,18 @@
+# =====================================================================
+# PEGASO — reglas locales de reconocimiento INTERNO (aplicables a entornos empresariales)
+# SID 1000001-1000003. Detectan barridos de puertos de ADMINISTRACIÓN entre equipos internos
+# (precursor típico de movimiento lateral), que el catálogo ET estándar no cubre por estar anclado
+# a $EXTERNAL_NET. NO limitadas a un atacante concreto: origen y destino = $HOME_NET.
+#
+# Criterio anti-ruido: SYN sin sesión establecida (flags:S) + umbral por origen (8 intentos/120 s al
+# mismo puerto admin). El tráfico administrativo legítimo (sesiones completas, bajo volumen) no suele
+# alcanzar el umbral; lo que sí lo alcanza es un barrido. La prioridad final la decide PEGASO
+# (evidencia candidate, regla R1=P1; sube a P2 solo si el IF la corrobora técnicamente — regla C3).
+#
+# metadata: scope=internal_recon marca la detección como reconocimiento deliberado para el Gate (#4);
+# signature_severity/confidence permiten clasificarla. Ajusta HOME_NET en suricata.yaml, no aquí.
+# Validar con: suricata -T -S local.rules ; recargar con: suricatasc -c reload-rules
+# =====================================================================
+alert tcp $HOME_NET any -> $HOME_NET 22 (msg:"PEGASO LOCAL RECON SSH interno (barrido de puerto administrativo)"; flow:to_server; flags:S,12; threshold:type both, track by_src, count 8, seconds 120; classtype:attempted-recon; sid:1000001; rev:2; metadata:scope internal_recon, service ssh, signature_severity Minor, confidence Medium;)
+alert tcp $HOME_NET any -> $HOME_NET 3389 (msg:"PEGASO LOCAL RECON RDP interno (barrido de puerto administrativo)"; flow:to_server; flags:S,12; threshold:type both, track by_src, count 8, seconds 120; classtype:attempted-recon; sid:1000002; rev:2; metadata:scope internal_recon, service rdp, signature_severity Minor, confidence Medium;)
+alert tcp $HOME_NET any -> $HOME_NET 445 (msg:"PEGASO LOCAL RECON SMB interno (barrido de puerto administrativo)"; flow:to_server; flags:S,12; threshold:type both, track by_src, count 8, seconds 120; classtype:attempted-recon; sid:1000003; rev:2; metadata:scope internal_recon, service smb, signature_severity Minor, confidence Medium;)

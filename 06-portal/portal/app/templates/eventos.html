@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% import "_ips.html" as ipsm %}
+{% block titulo %}Descubrir eventos{% endblock %}
+{% macro url() -%}/eventos?{{ dict(f, pagina=1, **kwargs)|urlencode }}{%- endmacro %}
+{% macro filtro(nombre, valor) -%}
+<a class="mas" href="{{ url(q=add_term(f.q, nombre, valor)) }}" title="Filtrar por este valor">+</a><a class="menos" href="{{ url(q=add_term(f.q, nombre, valor, True)) }}" title="Excluir este valor">−</a>
+{%- endmacro %}
+{% block contenido %}
+<h1>Descubrir eventos <small>normalizados por PEGASO</small></h1>
+<form class="busqueda" method="get" action="/eventos">
+  <input class="q" name="q" value="{{ f.q }}" placeholder='Ej.: ip:RED-INT-C.23 accion:blocked -ruta:context firma:*MALWARE*'>
+  <select name="t">
+    {% for k, v in RANGE_LABELS.items() %}<option value="{{ k }}" {% if f.t == k and not (f.ini or f.fin or f.desde or f.hasta) %}selected{% endif %}>{{ v }}</option>{% endfor %}
+  </select>
+  {% if f.ini or f.fin %}<input type="hidden" name="ini" value="{{ f.ini }}"><input type="hidden" name="fin" value="{{ f.fin }}">{% endif %}
+  <button>Buscar</button>
+  <a class="boton" href="/eventos.csv?{{ f|urlencode }}">CSV</a>
+</form>
+<div class="opciones">
+  <details><summary>Fechas exactas</summary>
+    <form class="fechas" method="get" action="/eventos">
+      <input type="hidden" name="q" value="{{ f.q }}">
+      <label>Desde <input name="desde" type="date" value="{{ f.desde }}"></label>
+      <label>Hasta <input name="hasta" type="date" value="{{ f.hasta }}"></label>
+      <button>Aplicar</button>
+    </form>
+  </details>
+  <details><summary>Cómo buscar</summary>
+    <ul class="ayuda">
+      <li><code>texto</code>: busca en firma, categoría, dominio, host web, URL y virus.</li>
+      <li><code>campo:valor</code>: igual a (sin distinguir mayúsculas), p. ej. <code>accion:blocked</code>, <code>fuente:Suricata</code>.</li>
+      <li><code>campo:*parte*</code>: con comodines, p. ej. <code>firma:*CnC*</code>. Valores con espacios entre comillas: <code>fuente:"Destination Discovery"</code>.</li>
+      <li><code>-campo:valor</code>: excluye, p. ej. <code>-ruta:context</code>.</li>
+      <li><code>ip:</code> origen o destino (también red: <code>ip:RED-INT-C/24</code>), <code>puerto:443</code>, <code>episodio:1234</code>, <code>en_caso:si</code>, <code>proveedor:ThreatFox</code>.</li>
+      <li><code>anomalia:&gt;=0.6</code> rareza del Isolation Forest (umbral); <code>reputacion:mala</code> / <code>reportada</code> / <code>aislados</code> / <code>ninguna</code> o <code>reputacion:&gt;=25</code> (AbuseIPDB); <code>rareza:marcada</code>.</li>
+      <li>Todos los términos se combinan con Y. Campos: {{ SEARCH_FIELDS|join(', ') }}.</li>
+      <li>En cada fila y en la columna de la izquierda, <b>+</b> filtra por un valor y <b>−</b> lo excluye.</li>
+    </ul>
+  </details>
+  {% if f.ini or f.fin or f.desde or f.hasta %}<a href="{{ url(ini='', fin='', desde='', hasta='') }}">Quitar el rango de fechas</a>{% endif %}
+</div>
+
+{% if error %}<p class="error">No se pudo buscar: {{ error }}</p>{% endif %}
+
+{% if not error %}
+<p class="resumen-busqueda"><b>{{ '{:,}'.format(total).replace(',', ' ') }}</b> eventos
+  {% if inicio %} · {{ inicio|ec(False) }} → {{ fin_rango|ec(False) }} (Ecuador){% endif %}
+  {% if paso %} · cada barra = {{ paso|intervalo }}{% endif %}
+  {% if sin_hora %} · <span class="pendiente">{{ sin_hora }} sin hora</span> (no aparecen en el histograma; van al final de la lista){% endif %}</p>
+{% if hist %}
+<svg class="histograma" viewBox="0 0 {{ hist|length * 10 }} 100" preserveAspectRatio="none" role="img" aria-label="Eventos por intervalo">
+  {% for b in hist %}<a href="{{ url(ini=b.ini.isoformat(), fin=b.fin.isoformat(), desde='', hasta='') }}"><rect x="{{ loop.index0 * 10 + 1 }}" y="{{ 100 - [b.alto * 96, 1.5]|max }}" width="8" height="{{ [b.alto * 96, 1.5]|max }}"><title>{{ b.ini|ec(False) }}: {{ b.n }} eventos (clic para acotar)</title></rect></a>{% endfor %}
+</svg>
+<p class="eje"><span>{{ hist[0].ini|ec(False) }}</span><span>{{ hist[-1].fin|ec(False) }}</span></p>
+{% endif %}
+
+<div class="descubrir">
+  <aside>
+    {% for campo, valores in top.items() if valores %}
+      <h3>{{ TOP_LABELS[campo] }}</h3>
+      <ul class="top">
+        {% for v, n in valores %}<li><span class="valor" title="{{ v }}">{{ v }}</span> <small>{{ n }}</small> {{ filtro(campo, v) }}</li>{% endfor %}
+      </ul>
+    {% endfor %}
+  </aside>
+  <section class="filas">
+    {% for e in rows %}
+    <details class="evento">
+      <summary>
+        <span class="chev" aria-hidden="true">›</span>
+        <span class="tm" title="{{ e.hora|utc }}">{{ e.hora|ec }}</span>
+        <span class="ln"><span class="k">fuente=</span>{{ e.fuente }} {% if e.ruta %}<span class="k">ruta=</span>{{ e.ruta }} {% endif %}<span class="k">origen=</span>{{ e.origen_ip or '—' }}{% if e.origen_puerto %}:{{ e.origen_puerto }}{% endif %} <span class="k">destino=</span>{{ e.destino_ip or '—' }}{% if e.destino_puerto %}:{{ e.destino_puerto }}{% endif %} {% if e.protocolo %}<span class="k">proto=</span>{{ e.protocolo }} {% endif %}{% if e.accion %}<span class="k">accion=</span>{{ e.accion }} {% endif %}{% set det = e.virus or e.firma or e.dominio %}{% if det %}<span class="k">deteccion=</span>{{ det }} {% elif e.anomalia %}<span class="k">rareza=</span><span class="hl-rar">{{ rareza_corta(e.anomalia) }}</span> {% endif %}{% if e.reputacion_abuseipdb is not none %}<span class="k">reputacion=</span><span class="hl-rep">{{ confianza_abuseipdb(e.reputacion_abuseipdb) }}</span> {% endif %}{% if e.ti_proveedores %}<span class="k">ti=</span>{{ e.ti_proveedores|join(',') }} {% endif %}{% for i in e.episodios or [] %}<span class="k">episodio=</span>{{ i }} {% endfor %}</span>
+      </summary>
+      <div class="detalle">
+        <span class="par"><span class="k">hora=</span>{{ e.hora|ec }} <small>({{ e.hora|utc }}{% if e.ingresado %}; ingresado {{ e.ingresado|ec }}{% endif %})</small></span>
+        {% for nombre, col, etiqueta in EVENT_FIELDS %}{% if e[col] is not none and e[col] != '' and col != 'anomalia' %}<span class="par"><span class="k">{{ nombre or col }}=</span>{{ e[col] }}{% if nombre %} {{ filtro(nombre, e[col]) }}{% endif %}</span>{% endif %}{% endfor %}
+        {% if e.reputacion_abuseipdb is not none %}<span class="par"><span class="k">reputacion=</span>{{ confianza_abuseipdb(e.reputacion_abuseipdb) }} {{ filtro('reputacion', e.reputacion_abuseipdb) }}</span>{% endif %}
+        {% if e.anomalia %}<span class="par"><span class="k">rareza=</span>{{ rareza_corta(e.anomalia) }} {{ filtro('anomalia', e.anomalia) }}</span>{% endif %}
+        {% for p in e.ti_proveedores or [] %}<span class="par"><span class="k">proveedor_ti=</span>{{ p }} {{ filtro('proveedor', p) }}</span>{% endfor %}
+        {% for papel, ip in (('origen', e.origen_ip), ('destino', e.destino_ip)) if ipdata is defined and ipdata is not none and ip and ips.publica(ip) %}<span class="par"><span class="k">ip_{{ papel }}=</span>{{ ipsm.etiquetas(ipdata, ip) }}</span>{% endfor %}
+        <span class="par"><span class="k">original=</span>{% if e.tiene_original %}sí{% else %}—{% endif %}</span>
+        <span class="par ficha-enlace"><a href="/eventos/{{ e.evento }}">Abrir la ficha completa del evento {{ e.evento }} →</a></span>
+      </div>
+    </details>
+    {% else %}
+      <p>No hay eventos con esa búsqueda en ese rango de tiempo.</p>
+    {% endfor %}
+    <p class="paginas">
+      {% if pagina > 1 %}<a href="/eventos?{{ dict(f, pagina=pagina - 1)|urlencode }}">« Más recientes</a>{% endif %}
+      Página {{ pagina }} de {{ paginas }}
+      {% if pagina < paginas %}<a href="/eventos?{{ dict(f, pagina=pagina + 1)|urlencode }}">Más antiguos »</a>{% endif %}
+    </p>
+  </section>
+</div>
+{% endif %}
+<p class="nota">Solo los eventos que PEGASO guardó tras descartar el ruido de Wazuh (estén o no en un caso). La acción es la del equipo que vio el tráfico; PEGASO no bloquea. El ruido en bruto sigue en el Discover de Wazuh.</p>
+{% endblock %}

@@ -1,0 +1,58 @@
+{#- Lo que se sabe de las IP (migración 017, portal/app/ips.py; docs/fase5/portal-datos-ip.md).
+    ipdata: {ip: [filas de portal.ip_ti]} o None si la base no tiene 017 (entonces no se muestra nada). -#}
+
+{%- macro lista_motivos(motivos, maximo=4) -%}
+{%- for x in motivos[:maximo] %}<span class="termino" title="{{ x.explicacion }}">{{ x.nombre }}</span>{% if x.recuento %} ({{ x.recuento }}){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}
+{%- if motivos|length > maximo %} · y {{ motivos|length - maximo }} más{% endif -%}
+{%- endmacro -%}
+
+{#- Etiquetas cortas para una IP (episodio y explorador). Nada si la IP es interna o falta 017. -#}
+{%- macro etiquetas(ipdata, ip) -%}
+{%- if ipdata is not none and ip and ips.publica(ip) -%}
+{%- for f in ipdata.get(ip, []) %} <span class="etiqueta-ip {{ ips.clase(f) }}{% if not f.vigente %} vencida{% endif %}" title="{{ ips.detalle(f) }}">{{ ips.corto(f) }}</span>{% else %} <small class="sin-consulta termino" title="{{ ips.SIN_CONSULTA }}">sin consulta</small>{% endfor -%}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- Una línea completa por fuente (ficha del evento) -#}
+{%- macro linea(f, papel, puerto) -%}
+<p class="ip-linea">
+  <span class="etiqueta-ip {{ ips.clase(f) }}{% if not f.vigente %} vencida{% endif %}">{{ f.proveedor }}</span> <b>{{ papel }} {{ f.ip }}</b>:
+  {%- if f.proveedor == 'AbuseIPDB' %} {{ confianza_abuseipdb(f.puntuacion) }}
+    {%- if f.motivos %} · motivo: {{ lista_motivos(f.motivos) }}{% endif %}
+    {%- if f.reportes %} · {{ f.reportes }} reporte{{ '' if f.reportes == 1 else 's' }}{% if f.usuarios_reportan is number %} de {{ f.usuarios_reportan }} {{ termino('ti', 'usuarios que reportan') if f.usuarios_reportan != 1 else 'usuario' }}{% endif %}{% if f.dias_reportes %} en los últimos {{ f.dias_reportes }} días{% endif %}{% endif %}
+    {%- if f.ultimo_reporte %} · último reporte: {{ f.ultimo_reporte|ec }}{% endif %}
+    {%- if f.tipo_uso %} · uso: {{ termino('abuseipdb_uso', f.tipo_uso) }}{% endif %}
+    {%- if f.isp %} · ISP: {{ f.isp }}{% if f.dominio %} ({{ f.dominio }}){% endif %}{% endif %}
+    {%- if f.pais %} · país: {{ f.pais }}{% endif %}
+    {%- if f.lista_blanca %} · en la {{ termino('ti', 'lista blanca de AbuseIPDB') }}{% endif %}
+    {%- if f.tor %} · nodo de salida de Tor{% endif %}
+    {%- if f.nombres %} · nombres: {{ f.nombres|join(', ') }}{% endif %}
+  {%- else %} {{ termino('ti_veredicto', f.veredicto) if f.veredicto else (f.puntuacion if f.puntuacion is not none else 'consultada') }}
+    {%- if f.puerto_ioc %} · {{ termino('ti', 'ip:port') }} {{ f.puerto_ioc }}{% if puerto and f.puerto_ioc != puerto %} <small>(esta conexión va al puerto {{ puerto }}: no coincide)</small>{% endif %}{% endif %}
+    {%- if f.motivos %} · motivo: {{ lista_motivos(f.motivos) }}{% endif %}
+  {%- endif %}
+  <br><small>{{ ips.consulta(f)[0]|upper }}{{ ips.consulta(f)[1:] }}.
+  {%- if f.proveedor == 'AbuseIPDB' and f.puntuacion is not none and f.puntuacion == 0 %} {{ ips.AVISO_CERO }}{% endif %}</small>
+</p>
+{%- endmacro -%}
+
+{#- Recuadro de la ficha del evento. entradas: [(papel, ip, puerto)]; ya: proveedores que el evento ya trae en su TI (destino). -#}
+{%- macro recuadro(ipdata, entradas, ya) -%}
+{%- set publicas = [] -%}
+{%- for papel, ip, puerto in entradas if ip and ips.publica(ip) and ip not in publicas|map(attribute=1) %}{% set _ = publicas.append((papel, ip, puerto)) %}{% endfor -%}
+{%- if ipdata is not none and publicas %}
+<section class="ips">
+  <h2>Lo que se sabe de las IP <small>(consultas guardadas por PEGASO, también de las IP buenas)</small></h2>
+  {% for papel, ip, puerto in publicas %}
+    {%- set filas = ipdata.get(ip, []) %}
+    {%- for f in filas %}
+      {%- if papel == 'destino' and f.proveedor in ya %}
+      <p class="ip-linea"><span class="etiqueta-ip ip-otra">{{ f.proveedor }}</span> <b>{{ papel }} {{ ip }}</b>: ver «Inteligencia de amenazas», más abajo.</p>
+      {%- else %}{{ linea(f, papel, puerto) }}{% endif %}
+    {%- else %}
+      <p class="ip-linea"><span class="etiqueta-ip ip-otra">AbuseIPDB</span> <b>{{ papel }} {{ ip }}</b>: {{ ips.SIN_CONSULTA }}</p>
+    {%- endfor %}
+  {% endfor %}
+</section>
+{%- endif -%}
+{%- endmacro -%}

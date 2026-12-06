@@ -1,0 +1,15 @@
+[Unit]
+Description=PEGASO Evidence Retriever (copia originales del Indexer a la caja fuerte)
+After=network-online.target wazuh-indexer.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/pegaso
+ExecStart=/usr/bin/python3 /opt/pegaso/wazuh/pipeline/pegaso_evidence_retriever.py
+TimeoutStartSec=900
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

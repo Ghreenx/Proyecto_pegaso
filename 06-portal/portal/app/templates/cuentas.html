@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block titulo %}Cuentas{% endblock %}
+{% block contenido %}
+<h1>Cuentas <small>del portal</small></h1>
+
+{% if nuevo %}
+<section class="aviso ok">
+  <b>Credenciales de {{ nuevo.usuario }}</b> — se muestran <b>una sola vez</b>, cópialas y entrégaselas por un medio seguro:
+  {% if nuevo.clave %}<br>Contraseña temporal: <code>{{ nuevo.clave }}</code> <small>(la deberá cambiar al entrar)</small>{% endif %}
+  {% if nuevo.totp %}<br>Segundo factor (TOTP): <code>{{ nuevo.totp }}</code><br><small>Enlace otpauth: <code>{{ nuevo.uri }}</code></small>{% endif %}
+  {% if nuevo.uri %}<div class="qr" style="margin-top:10px">{{ qr_svg(nuevo.uri) }}</div><small>Escanea el QR en la app de autenticación de la persona.</small>{% endif %}
+</section>
+{% endif %}
+
+<section class="tarjeta">
+  <h2>Crear cuenta</h2>
+  <form class="accion" method="post" action="/cuentas">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="usuario" placeholder="usuario (ej.: jperez)" required>
+    <input name="nombre" placeholder="Nombre y apellido" required>
+    <select name="perfil"><option value="analista">analista</option><option value="lector">lector</option></select>
+    <label><input type="checkbox" name="es_admin" value="1"> administrador</label>
+    <button>Crear</button>
+  </form>
+  <p class="nota">Se genera una contraseña temporal y el segundo factor; se muestran una sola vez. El segundo factor es obligatorio.</p>
+</section>
+
+<table>
+  <thead><tr><th>Usuario</th><th>Nombre</th><th>Perfil</th><th>Admin</th><th>Estado</th><th>Último acceso</th><th>Acciones</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td>{{ r.usuario }}</td>
+      <td>{{ r.nombre }}{% if r.creado_por %}<br><small>creada por {{ r.creado_por }}</small>{% endif %}</td>
+      <td>{{ r.perfil }}</td>
+      <td>{{ 'sí' if r.admin else '—' }}</td>
+      <td>{% if r.activo %}activa{% else %}<span class="error">INACTIVA</span>{% endif %}</td>
+      <td title="UTC">{{ r.ultimo_acceso or '—' }}</td>
+      <td>
+        <form class="mini" method="post" action="/cuentas/{{ r.usuario }}/clave"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Restablecer clave</button></form>
+        <form class="mini" method="post" action="/cuentas/{{ r.usuario }}/totp"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Renovar 2FA</button></form>
+        <form class="mini" method="post" action="/cuentas/{{ r.usuario }}/estado"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="activar" value="{{ '0' if r.activo else '1' }}"><button>{{ 'Desactivar' if r.activo else 'Activar' }}</button></form>
+        <form class="mini" method="post" action="/cuentas/{{ r.usuario }}/admin"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="conceder" value="{{ '0' if r.admin else '1' }}"><button>{{ 'Quitar admin' if r.admin else 'Hacer admin' }}</button></form>
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7">No hay cuentas.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="nota"><a href="/cuentas/accesos">Ver el registro de accesos</a> · El primer administrador se crea por consola.</p>
+{% endblock %}

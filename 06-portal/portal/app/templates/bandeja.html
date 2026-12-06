@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block titulo %}Episodios{% endblock %}
+{% block contenido %}
+<h1>Episodios <small>{{ total }}</small></h1>
+<form class="filtros" method="get" action="/episodios">
+  <label>Prioridad
+    <select name="prioridad">
+      <option value="p2+" {% if f.prioridad == 'p2+' %}selected{% endif %}>P2 o más</option>
+      <option value="todas" {% if f.prioridad == 'todas' %}selected{% endif %}>Todas</option>
+      {% for p in PRIORITIES %}<option value="{{ p }}" {% if f.prioridad == p %}selected{% endif %}>{{ p }} · {{ NIVELES[p][0] }}</option>{% endfor %}
+      <option value="sin_evaluar" {% if f.prioridad == 'sin_evaluar' %}selected{% endif %}>Sin evaluar</option>
+    </select></label>
+  <label>Estado del caso
+    <select name="estado"><option value="">Todos</option>
+      {% for k, v in CASE_STATUS.items() %}<option value="{{ k }}" {% if f.estado == k %}selected{% endif %}>{{ v }}</option>{% endfor %}
+    </select></label>
+  <label>Host <input name="host" value="{{ f.host }}" placeholder="RED-INT-C."></label>
+  <label>Regla
+    <select name="regla"><option value="">Todas</option>
+      {% for r in REGLAS_FILTRO %}<option value="{{ r }}" {% if f.regla == r %}selected{% endif %}>{{ r }}</option>{% endfor %}
+    </select></label>
+  <label>Fuente
+    <select name="fuente"><option value="">Todas</option>
+      {% for k, v in FUENTES.items() %}<option value="{{ k }}" {% if f.fuente == k %}selected{% endif %}>{{ v[0] }}</option>{% endfor %}
+    </select></label>
+  <label>Periodo
+    <select name="rango">
+      {% for k, v in RANGOS_LABEL.items() %}<option value="{{ k }}" {% if f.rango == k %}selected{% endif %}>{{ v }}</option>{% endfor %}
+    </select></label>
+  <label>Orden
+    <select name="orden">
+      <option value="reciente" {% if f.orden != 'prioridad' %}selected{% endif %}>Recientes primero</option>
+      <option value="prioridad" {% if f.orden == 'prioridad' %}selected{% endif %}>Prioridad primero</option>
+    </select></label>
+  <label><input type="checkbox" name="ia" value="sin_revisar" {% if f.ia == 'sin_revisar' %}checked{% endif %}> IA sin revisar</label>
+  <label><input type="checkbox" name="pruebas" value="1" {% if f.pruebas == '1' %}checked{% endif %}> Incluir pruebas autorizadas</label>
+  <button>Filtrar</button>
+  <a class="boton" href="/episodios">Quitar filtros</a>
+</form>
+<table>
+  <thead><tr><th>Episodio</th><th>Prioridad</th><th>Reglas</th><th>Host</th><th>Último visto</th><th>Eventos</th><th>Estado del caso</th><th>IA</th><th>Conclusión</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td><a href="/episodios/{{ r.episodio }}">{{ r.episodio }}</a></td>
+      <td>{{ nivel(r.prioridad) }}{% if r.estado_evaluacion == 'parcial' %} <small>{{ termino('evaluacion', 'parcial') }}</small>{% endif %}
+          {% if r.disposicion == 'actividad_autorizada' %}<br><small class="prueba">actividad autorizada</small>{% endif %}</td>
+      <td>{{ reglas(r.reglas) }}</td>
+      <td>{{ r.host or '—' }}{% if r.nombre_activo %}<br><small>{{ r.nombre_activo }} (criticidad {{ termino('criticidad', r.criticidad_activo) }})</small>{% endif %}</td>
+      <td title="{{ r.ultimo|utc }}">{{ r.ultimo|ec }}</td>
+      <td>{{ r.eventos }} <small>({{ r.base }} principales)</small></td>
+      <td>{{ CASE_STATUS.get(r.estado_caso, r.estado_caso) }}</td>
+      <td>{% if r.ia_revision == 'sin_revisar' %}<span class="pendiente">sin revisar</span>{% elif r.ia_revision %}{{ AI_DECISIONS.get(r.ia_revision, r.ia_revision) }}{% elif r.ia_estado %}{{ AI_STATUS.get(r.ia_estado, r.ia_estado) }}{% else %}—{% endif %}</td>
+      <td>{{ CONCLUSIONS.get(r.ultima_conclusion, r.ultima_conclusion) or '—' }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="9">No hay episodios con esos filtros.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="paginas">
+  {% if pagina > 1 %}<a href="/episodios?{{ dict(f, pagina=pagina - 1)|urlencode }}">« Anterior</a>{% endif %}
+  Página {{ pagina }} de {{ paginas }}
+  {% if pagina < paginas %}<a href="/episodios?{{ dict(f, pagina=pagina + 1)|urlencode }}">Siguiente »</a>{% endif %}
+</p>
+{% endblock %}

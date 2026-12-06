@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block titulo %}Informe{% endblock %}
+{% macro barras(datos) -%}
+{%- set maxn = (datos | map(attribute='n') | max) if datos else 0 -%}
+{%- if datos -%}
+<svg class="barras" viewBox="0 0 {{ datos|length * 14 }} 100" preserveAspectRatio="none" role="img" aria-label="Barras por día">
+  {% for d in datos %}<rect x="{{ loop.index0 * 14 + 1 }}" y="{{ (100 - (96 * d.n / maxn)) if maxn else 100 }}" width="12" height="{{ (96 * d.n / maxn) if maxn else 0 }}"><title>{{ d.dia }}: {{ d.n }}</title></rect>{% endfor %}
+</svg>
+<div class="eje-panel"><span>{{ datos[0].dia }}</span><span>{{ datos[-1].dia }}</span></div>
+{%- else -%}<p class="nota">Sin datos en el periodo.</p>{%- endif -%}
+{%- endmacro %}
+{% block contenido %}
+<div class="no-print">
+  <p class="periodo-barra">Periodo del informe: <span class="periodo">
+    <a class="{% if rango == '7d' %}activo{% endif %}" href="/informes?rango=7d">7 días</a>
+    <a class="{% if rango == '30d' %}activo{% endif %}" href="/informes?rango=30d">30 días</a>
+  </span> · <span class="nota">para guardar como PDF: Ctrl/⌘ + P</span></p>
+</div>
+
+<article class="informe">
+  <header class="informe-cab">
+    <h1>Informe de operaciones de seguridad</h1>
+    <p class="informe-meta">PEGASO · Últimos {{ dias }} días · Generado el {{ ahora|ec }} por {{ user.nombre }} (hora de Ecuador, UTC−5)</p>
+  </header>
+
+  <section>
+    <h2>1. Resumen del periodo</h2>
+    <div class="metricas">
+      <div class="metric"><span class="num">{{ total_ep }}</span><span class="lbl">Episodios</span></div>
+      <div class="metric"><span class="num">{{ ia.terminadas }}</span><span class="lbl">Analizados por IA</span></div>
+      <div class="metric"><span class="num">{{ ia.aprobadas + ia.por_corregir + ia.rechazadas }}</span><span class="lbl">Revisados por el analista</span></div>
+    </div>
+    <div class="informe-cols">
+      <div>
+        <h3>Por prioridad</h3>
+        <ul class="lista-panel">
+          {% for p in PRIORITIES %}<li>{{ nivel(p) }}<span class="n">{{ prioridad.get(p, 0) }}</span></li>{% endfor %}
+          <li><span class="prio p-na">sin evaluar</span><span class="n">{{ prioridad.get('sin_evaluar', 0) }}</span></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Estado de los casos</h3>
+        <ul class="lista-panel">
+          {% for k, v in CASE_STATUS.items() %}<li>{{ v }}<span class="n">{{ casos.get(k, 0) }}</span></li>{% endfor %}
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. Tendencia — episodios por día</h2>
+    {{ barras(episodios_dia) }}
+  </section>
+
+  <section>
+    <h2>3. Top hosts y detecciones</h2>
+    <div class="informe-cols">
+      <div>
+        <h3>Hosts con más episodios</h3>
+        {% if top_hosts %}<ul class="lista-panel">{% for h in top_hosts %}<li>{{ h.host }}<span class="n">{{ h.n }}</span></li>{% endfor %}</ul>
+        {% else %}<p class="nota">Sin datos en el periodo.</p>{% endif %}
+      </div>
+      <div>
+        <h3>Episodios por regla</h3>
+        {% if por_regla %}<ul class="lista-panel">{% for r in por_regla %}<li>{{ r.regla }}<span class="n">{{ r.n }}</span></li>{% endfor %}</ul>
+        {% else %}<p class="nota">Sin datos en el periodo.</p>{% endif %}
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>4. Actividad del analista</h2>
+    <div class="informe-cols">
+      <div>
+        <h3>Conclusiones registradas</h3>
+        {% set hay_concl = conclusiones.values()|sum if conclusiones else 0 %}
+        {% if hay_concl %}<ul class="lista-panel">{% for k, v in CONCLUSIONS.items() %}{% if conclusiones.get(k) %}<li>{{ v }}<span class="n">{{ conclusiones.get(k) }}</span></li>{% endif %}{% endfor %}</ul>
+        {% else %}<p class="nota">Sin conclusiones en el periodo.</p>{% endif %}
+      </div>
+      <div>
+        <h3>Revisión de la IA</h3>
+        <ul class="lista-panel">
+          <li>Aprobadas<span class="n">{{ ia.aprobadas }}</span></li>
+          <li>Por corregir<span class="n">{{ ia.por_corregir }}</span></li>
+          <li>Rechazadas<span class="n">{{ ia.rechazadas }}</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <p class="informe-pie">La IA explica, no decide: toda evaluación requiere revisión humana. Las horas son de Ecuador (UTC−5).</p>
+</article>
+
+<section class="no-print" id="episodio">
+  <h2>Informe individual de un episodio</h2>
+  <p class="nota">Un PDF por episodio, con otra vista que la ficha: la prioridad y qué hacer, la línea de tiempo por fuente,
+    cómo se decidió la prioridad, la evidencia clave, lo que dice la IA, los casos parecidos y las decisiones. También está
+    el botón <b>PDF</b> en la ficha de cada episodio.</p>
+  <form class="filtros" method="get" action="/informes/episodio" target="_blank">
+    <label>Número de episodio <input name="episodio" inputmode="numeric" placeholder="por ejemplo, 5671" required></label>
+    <label class="check"><input type="checkbox" name="seudonimizado" value="1" checked> Seudonimizado (sin IP internas ni nombre del equipo)</label>
+    <button>Generar PDF</button>
+  </form>
+</section>
+
+<section class="no-print" id="escenarios">
+  <h2>Informes de escenarios de prueba</h2>
+  {% if escenarios is none %}
+  <p class="nota">Para ver los escenarios de prueba falta aplicar la migración 030 en la base.</p>
+  {% elif not escenarios %}
+  <p class="nota">Todavía no hay ejecuciones de escenario registradas.</p>
+  {% else %}
+  <p class="nota">Cada fila es una ejecución de un escenario de prueba. <b>PDF</b> genera un informe con diseño propio
+    (veredicto, métricas, fuentes, línea de tiempo, episodios y análisis de la IA) listo para imprimir o adjuntar; las
+    direcciones internas salen seudonimizadas.</p>
+  <table class="tabla-escenarios">
+    <thead><tr><th>Escenario</th><th>Inicio (UTC−5)</th><th>Estación</th><th>Resultado</th><th>Episodio principal</th><th>Completitud</th><th>Informe</th></tr></thead>
+    <tbody>
+    {% for s in escenarios %}
+      <tr>
+        <td><a href="/informes/escenarios/{{ s.escenario_id }}"><b>{{ s.escenario }}</b></a>{% if s.nota %}<br><span class="nota">{{ s.nota }}</span>{% endif %}</td>
+        <td>{{ s.desde|ec }}</td>
+        <td>{{ s.estaciones or '—' }}</td>
+        <td>{% if s.detectada %}<span class="estado-ok">Detectado</span>{% else %}<span class="estado-mal">No detectado</span>{% endif %}</td>
+        <td>{% if s.episodio_principal %}<a href="/episodios/{{ s.episodio_principal }}">#{{ s.episodio_principal }}</a> {{ nivel(s.nivel_principal) }}{% else %}—{% endif %}</td>
+        <td>{{ '—' if s.completitud is none else '%.0f %%'|format(s.completitud * 100) }}</td>
+        <td class="acciones-fila"><a class="boton" href="/informes/escenarios/{{ s.escenario_id }}/pdf" target="_blank" rel="noopener">PDF</a>
+          <a href="/informes/escenarios/{{ s.escenario_id }}">Ver</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+</section>
+{% endblock %}

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block titulo %}Mi cuenta{% endblock %}
+{% block contenido %}
+<h1>Mi cuenta</h1>
+{% if forzar %}<p class="aviso error">Tu contraseña es temporal: cámbiala para poder continuar.</p>{% endif %}
+
+<section class="tarjeta">
+  <h2>Cambiar contraseña</h2>
+  <form class="accion" method="post" action="/mi-cuenta/clave" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="password" name="actual" placeholder="Contraseña actual" required>
+    <input type="password" name="nueva" placeholder="Nueva (mínimo 12 caracteres)" required>
+    <input type="password" name="repetir" placeholder="Repetir la nueva" required>
+    <button>Cambiar contraseña</button>
+  </form>
+</section>
+
+<section class="tarjeta">
+  <h2>Segundo factor (obligatorio)</h2>
+  {% if totp_secret %}
+  <p class="aviso ok">Nuevo segundo factor — añádelo ahora en tu aplicación de autenticación (se muestra una sola vez):<br>
+    Clave: <code>{{ totp_secret }}</code><br><small>Enlace otpauth: <code>{{ totp_uri }}</code></small></p>
+  {% if totp_uri %}<div class="qr">{{ qr_svg(totp_uri) }}</div>{% endif %}
+  {% endif %}
+  <form class="accion" method="post" action="/mi-cuenta/totp">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button>Renovar mi segundo factor</button>
+  </form>
+  <p class="nota">Al renovarlo, el código anterior deja de funcionar. Vuelve a añadir la cuenta en tu app (Google Authenticator, Aegis, FreeOTP…).</p>
+</section>
+{% endblock %}

@@ -1,0 +1,11 @@
+PEGASO - Encolar IA v0.6|Guardar prioridad v1|query|ce1b1a81919e82b6e040cdfb88ac5963ac175f1e53305867b2f551514ea19316
+PEGASO - Encolar IA v0.6|Encolar por prioridad v1|query|9cef2e12666f3efa0ff7933062e52f92a56abf0ea929e04a195152b11b61acfc
+PEGASO - Encolar IA v0.6|Resumen de cola|jsCode|a7f9588441bfb7e87971c3bf4ecd6eeec9c39cceb9e3b47a0499507a441d543f
+PEGASO - Analizar cola IA - v0.5|Tomar un trabajo|query|bbd40b1c696783fa013ef1635016d07473e0954489d5ffa0013870f1566bb970
+PEGASO - Analizar cola IA - v0.5|Prepare AI Context|jsCode|d4aedf5b53fab1a03ea29e532824536b63d5f67b7c9d8d9f11fa87835d2886fa
+PEGASO - Analizar cola IA - v0.5|Consultar Ollama local|jsonBody|c3e3982842f354e941f4926322e499463bc6abd9281979a2ad702368c7ccf0b1
+PEGASO - Analizar cola IA - v0.5|Validar evaluación IA|jsCode|e9cbd129f66790bf7401258bb3e124ca805d9bb595c2ba4e3d8655de5b52514b
+PEGASO - Analizar cola IA - v0.5|Guardar evaluación|query|ac562eaef745817c6fffbc91cb90a3ba183c8f6c4e769ca14a7f01359049d7be
+PEGASO - Analizar cola IA - v0.5|Guardar error|query|7206de1dde82f538fc7e8f42be40db7a892e50d6dc535398293f8bb2b51c2722
+PEGASO - Analizar cola IA - v0.5|Confirmar guardado|jsCode|ec36afadf409f03444ee7a8b96d10f23ec17471cddd2a4dff738d32d385c22aa
+PEGASO - Analizar cola IA - v0.5|Continuar solo con trabajo|jsCode|acfe687105e3c4fd975255ff27365e9d4a415d4872c16f9b501bd7415b94e3a5

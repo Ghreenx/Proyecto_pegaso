@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block titulo %}PEGASO{% endblock %} · Portal de operaciones de seguridad</title>
+  <link rel="stylesheet" href="/static/estilo.css">
+  <link rel="icon" href="/static/logo.png" type="image/png">
+</head>
+<body>
+<div class="app">
+  {% if user %}
+  {% set ruta = ruta_actual|default('') %}
+  <aside class="side">
+    <div class="marca"><img class="logo" src="/static/logo.png" alt="PEGASO"><span class="marca-txt">PEGASO<small>Portal de operaciones de seguridad</small></span></div>
+    <nav class="snav">
+      <a href="/"{% if ruta == '/' %} class="activo"{% endif %}>Inicio</a>
+      <a href="/episodios"{% if ruta.startswith('/episodios') %} class="activo"{% endif %}>Episodios</a>
+      <a href="/eventos"{% if ruta.startswith('/eventos') %} class="activo"{% endif %}>Eventos</a>
+      <a href="/activos"{% if ruta.startswith('/activos') %} class="activo"{% endif %}>Activos</a>
+      <a href="/informes"{% if ruta.startswith('/informes') %} class="activo"{% endif %}>Informes</a>
+      <a href="/ayuda"{% if ruta.startswith('/ayuda') %} class="activo"{% endif %}>Ayuda</a>
+    </nav>
+    <details class="cuenta">
+      <summary><span class="avatar">{{ (user.nombre or '?')[0]|upper }}</span><span class="cuenta-txt">{{ user.nombre }}<small>{{ user.perfil }}{% if user.admin %} · admin{% endif %}</small></span></summary>
+      <div class="menu">
+        <a href="/mi-cuenta">Mi cuenta</a>
+        {% if user.admin %}<a href="/cuentas">Administrar cuentas</a>{% endif %}
+        <form method="post" action="/salir"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="enlace">Cerrar sesión</button></form>
+      </div>
+    </details>
+  </aside>
+  {% endif %}
+  <div class="content">
+    <main>
+      {% if aviso %}<p class="aviso {{ aviso.tipo }}">{{ aviso.texto }}</p>{% endif %}
+      {% block contenido %}{% endblock %}
+    </main>
+    <footer>Horas en Ecuador (UTC−5); el UTC aparece al pasar el ratón. La IA explica, no decide: toda evaluación requiere revisión humana.</footer>
+  </div>
+</div>
+</body>
+</html>

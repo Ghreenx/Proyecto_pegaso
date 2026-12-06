@@ -1,0 +1,65 @@
+<!-- Local rules -->
+
+<!-- Modify it at your will. -->
+<!-- Copyright (C) 2015, Wazuh Inc. -->
+
+<!-- Example -->
+<group name="local,syslog,sshd,">
+
+  <!--
+  Dec 10 01:02:02 host sshd[1234]: Failed none for root from 1.1.1.1 port 1066 ssh2
+  -->
+  <rule id="100001" level="5">
+    <if_sid>5716</if_sid>
+    <srcip>1.1.1.1</srcip>
+    <description>sshd: authentication failed from IP 1.1.1.1.</description>
+    <group>authentication_failed,pci_dss_10.2.4,pci_dss_10.2.5,</group>
+  </rule>
+
+</group>
+
+<group name="zeek,">
+
+  <rule id="100100" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="note" type="pcre2">.+</field>
+    <description>Zeek notice: $(note) - $(msg)</description>
+    <group>zeek,ids,</group>
+  </rule>
+
+</group>
+
+<group name="ndr_behavioral,">
+
+  <rule id="100200" level="5">
+    <decoded_as>json</decoded_as>
+    <field name="evidence_type">^behavioral_anomaly$</field>
+    <field name="source_module">^isolation_forest$</field>
+
+    <description>NDR behavioral anomaly - Source: $(src_ip) - Anomaly score: $(anomaly_score)</description>
+
+    <group>ndr,behavioral,anomaly,</group>
+  </rule>
+
+
+  <rule id="100110" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="id.resp_p">^53$</field>
+    <field name="query" type="pcre2">(?i)\.top$</field>
+    <description>Zeek DNS query to .top domain: $(query)</description>
+    <group>zeek,dns,ndr_context,</group>
+  </rule>
+
+</group>
+
+<group name="fortigate,pegaso,">
+
+  <rule id="100300" level="5">
+    <if_sid>81618</if_sid>
+    <action type="pcre2">(?i)^accept$</action>
+    <field name="crlevel" type="pcre2">(?i)^(high|critical)$</field>
+    <description>PEGASO FortiGate: high-risk traffic allowed - $(srcip) to $(dstip):$(dstport)</description>
+    <group>fortigate,pegaso,ndr_candidate,</group>
+  </rule>
+
+</group>

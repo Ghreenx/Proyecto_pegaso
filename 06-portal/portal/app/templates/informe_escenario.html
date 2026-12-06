@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block titulo %}Escenario {{ esc.escenario }}{% endblock %}
+{% block contenido %}
+<p class="migas no-print"><a href="/informes#escenarios">Informes</a> › Escenarios de prueba</p>
+
+<article class="informe">
+  <header class="informe-cab esc-cab">
+    <div>
+      <h1>Escenario {{ esc.escenario }} <span class="nota">· ejecución n.º {{ esc.escenario_id }}</span></h1>
+      <p class="informe-meta">Ventana {{ esc.desde|ec }} – {{ esc.hasta|ec }} (hora de Ecuador, {{ cifras.duracion }}) ·
+        estación {{ esc.estaciones or '—' }}{% if esc.nota %} · {{ esc.nota }}{% endif %}</p>
+    </div>
+    <p class="acciones-informe no-print">
+      <a class="boton" href="/informes/escenarios/{{ esc.escenario_id }}/pdf" target="_blank" rel="noopener">Abrir PDF</a>
+      <a class="boton secundario" href="/informes/escenarios/{{ esc.escenario_id }}/pdf?descargar=1">Descargar PDF</a>
+    </p>
+  </header>
+
+  <section class="veredicto {{ 'ok' if esc.detectada else 'mal' }}">
+    <h2>{{ 'Detectado' if esc.detectada else 'No detectado' }}</h2>
+    {% if esc.detectada %}
+    <p>PEGASO agrupó los eventos de la ejecución en <b>{{ esc.fragmentacion }}</b> episodio(s). Episodio principal:
+      <a href="/episodios/{{ esc.episodio_principal }}">#{{ esc.episodio_principal }}</a> {{ nivel(esc.nivel_principal) }}</p>
+    {% else %}
+    <p>Ningún episodio contiene como evidencia principal los eventos de la estación en la ventana de la ejecución.</p>
+    {% endif %}
+  </section>
+
+  <div class="metricas">
+    <div class="metric"><span class="num">{{ cifras.completitud }}</span><span class="lbl">Completitud</span>
+      <span class="det">eventos de la ejecución que entraron a un episodio</span></div>
+    <div class="metric"><span class="num">{{ cifras.pureza }}</span><span class="lbl">Pureza</span>
+      <span class="det">del episodio principal, parte que es de la ejecución</span></div>
+    <div class="metric"><span class="num">{{ esc.fragmentacion if esc.fragmentacion is not none else '—' }}</span><span class="lbl">Fragmentación</span>
+      <span class="det">episodios en que se repartió (1 = ideal)</span></div>
+    <div class="metric"><span class="num">{{ cifras.hasta_episodio }}</span><span class="lbl">Hasta el episodio</span>
+      <span class="det">del primer evento a la creación del episodio</span></div>
+  </div>
+
+  <section>
+    <h2>1. Qué ocurrió</h2>
+    {% if esc.eventos_ejecucion %}
+    <p>En la ventana de la ejecución PEGASO registró <b>{{ esc.eventos_ejecucion }}</b> evento(s) con origen en la estación;
+      <b>{{ esc.eventos_en_episodios or 0 }}</b> ({{ cifras.completitud }}) entraron como evidencia principal a algún episodio.
+      {% if esc.origenes_total and esc.origenes_total > 1 %}Se detectaron {{ esc.origenes_detectados or 0 }} de {{ esc.origenes_total }} estaciones de origen.{% endif %}</p>
+    {% else %}
+    <p>En la ventana de la ejecución no se registró ningún evento con origen en la estación: las fuentes no vieron el tráfico
+      (revisar la visibilidad del sensor para ese segmento).</p>
+    {% endif %}
+  </section>
+
+  <section>
+    <h2>2. Qué vio cada fuente</h2>
+    <svg class="barras-fuentes" viewBox="0 0 640 {{ fuentes|length * 30 }}" role="img" aria-label="Eventos de la ejecución por fuente">
+      {% for f in fuentes %}{% set y = loop.index0 * 30 %}
+      <text class="etq" x="0" y="{{ y + 19 }}">{{ f.nombre }}</text>
+      <rect class="pista" x="230" y="{{ y + 8 }}" width="350" height="14" rx="7"></rect>
+      {% if f.n %}<rect x="230" y="{{ y + 8 }}" width="{{ [14, 350 * f.n / maxf]|max }}" height="14" rx="7" fill="{{ f.color }}"></rect>{% endif %}
+      <text class="n" x="640" y="{{ y + 19 }}" text-anchor="end">{{ f.n }}</text>
+      {% endfor %}
+    </svg>
+  </section>
+
+  <section>
+    <h2>3. Línea de tiempo</h2>
+    <table>
+      <thead><tr><th>Hito</th><th>Hora (UTC−5)</th><th>Desde el inicio</th></tr></thead>
+      <tbody>
+      {% for nombre, t, seg in hitos %}
+        <tr><td>{{ loop.index }}. {{ nombre }}</td><td>{{ t|ec if t else 'no ocurrió' }}</td>
+          <td>{{ ('+' ~ duracion(seg)) if seg is not none else '—' }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>4. Episodios generados</h2>
+    {% if episodios %}
+    <table>
+      <thead><tr><th>Episodio</th><th>Prioridad</th><th>Eventos de la ejecución</th><th>Evidencias base</th><th>Reglas</th><th>Primero – último</th></tr></thead>
+      <tbody>
+      {% for e in episodios %}
+        <tr>
+          <td><a href="/episodios/{{ e.episodio }}">#{{ e.episodio }}</a>{% if e.episodio == esc.episodio_principal %} <b>(principal)</b>{% endif %}
+            <br><span class="nota">{{ e.equipo or '' }}</span></td>
+          <td>{{ nivel(e.prioridad) }}</td>
+          <td>{{ e.eventos_ejecucion }}</td>
+          <td>{{ e.evidencias_base if e.evidencias_base is not none else '—' }}</td>
+          <td>{% for r in (e.reglas or '').split(',') if r %}{{ regla(r) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
+          <td>{{ e.primero|ec }}<br>{{ e.ultimo|ec }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="nota">La ejecución no generó ningún episodio.</p>
+    {% endif %}
+  </section>
+
+  <section>
+    <h2>5. Análisis de la IA del episodio principal</h2>
+    {% if ia %}
+      {% if ia.resumen %}<p><b>Resumen.</b> {{ ia.resumen }}</p>{% endif %}
+      {% if ia.valoracion %}<p><b>Valoración.</b> {{ ia.valoracion }}</p>{% endif %}
+      {% if ia.por_que %}<p><b>Por qué esta prioridad.</b> {{ ia.por_que }}</p>{% endif %}
+      {% for titulo, items in (("Qué pasó, en orden", ia.cronologia), ("Hipótesis (posibilidades, no conclusiones)", ia.hipotesis),
+                               ("Qué revisar", ia.que_revisar), ("Acciones recomendadas (sugerencias que requieren aprobación)", ia.acciones),
+                               ("Falta información / limitaciones", ia.falta)) if items %}
+        <h3>{{ titulo }}</h3>
+        <ul>{% for x in items %}<li>{{ x }}</li>{% endfor %}</ul>
+      {% endfor %}
+      {% if ia.tecnica %}<p><b>Técnica MITRE ATT&amp;CK (hipótesis).</b> {{ ia.tecnica }}</p>{% endif %}
+      {% if ia.confianza %}<p><b>Confianza del análisis:</b> {{ ia.confianza }} (no es probabilidad de ataque).</p>{% endif %}
+      <p class="nota">La IA explica, no decide. No se indica qué modelo produjo el análisis; las direcciones internas salen seudonimizadas.</p>
+    {% elif esc.episodio_principal %}
+      <p class="nota">El episodio principal todavía no tiene un análisis de la IA terminado.</p>
+    {% else %}
+      <p class="nota">No hay episodio principal, así que no hay análisis de la IA.</p>
+    {% endif %}
+  </section>
+
+  <p class="informe-pie">Métricas calculadas con la misma lógica que el extractor de escenarios sobre la ventana registrada de la
+    ejecución. Prioridad de la política determinista v1. Horas de Ecuador (UTC−5).</p>
+</article>
+{% endblock %}
